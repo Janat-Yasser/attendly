@@ -1,0 +1,1581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Attendance Pro - Face Recognition System</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Segoe+UI:wght@300;400;600;700&display=swap');
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        
+        :root {
+            --primary: #5B5FC7;
+            --primary-hover: #4A4FB5;
+            --secondary: #8B8BF2;
+            --success: #92C353;
+            --danger: #E74856;
+            --warning: #FFB900;
+            --info: #0078D4;
+            --bg-primary: #F5F5F5;
+            --bg-secondary: #FFFFFF;
+            --text-primary: #242424;
+            --text-secondary: #605E5C;
+            --border: #EDEBE9;
+            --shadow: rgba(0, 0, 0, 0.1);
+            --shadow-hover: rgba(0, 0, 0, 0.15);
+        }
+        
+        body {
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            overflow-x: hidden;
+        }
+        
+        .sidebar {
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 280px;
+            height: 100vh;
+            background: var(--bg-secondary);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            z-index: 1000;
+        }
+        
+        .sidebar-header {
+            padding: 24px 20px;
+            border-bottom: 1px solid var(--border);
+        }
+        
+        .logo {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        
+        .logo-icon {
+            width: 40px;
+            height: 40px;
+            background: linear-gradient(135deg, var(--primary), var(--secondary));
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 20px;
+        }
+        
+        .logo-text h1 {
+            font-size: 18px;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+        
+        .logo-text p {
+            font-size: 12px;
+            color: var(--text-secondary);
+            margin-top: 2px;
+        }
+        
+        .nav-menu {
+            flex: 1;
+            padding: 16px 0;
+            overflow-y: auto;
+        }
+        
+        .nav-section-title {
+            padding: 16px 20px 8px;
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        .nav-item {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 12px 20px;
+            margin: 4px 12px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            color: var(--text-secondary);
+            font-size: 14px;
+            font-weight: 500;
+            background: transparent;
+            border: none;
+            width: calc(100% - 24px);
+            text-align: left;
+        }
+        
+        .nav-item:hover {
+            background: var(--bg-primary);
+            color: var(--text-primary);
+        }
+        
+        .nav-item.active {
+            background: var(--primary);
+            color: white;
+        }
+        
+        .nav-item i {
+            font-size: 18px;
+            width: 20px;
+        }
+        
+        .sidebar-footer {
+            padding: 16px 20px;
+            border-top: 1px solid var(--border);
+            font-size: 12px;
+            color: var(--text-secondary);
+        }
+        
+        .main-content {
+            margin-left: 280px;
+            min-height: 100vh;
+        }
+        
+        .topbar {
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border);
+            padding: 16px 32px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        
+        .topbar-title {
+            font-size: 24px;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+        
+        .topbar-actions {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+        
+        .btn {
+            padding: 10px 20px;
+            border-radius: 6px;
+            border: none;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+        
+        .btn-primary {
+            background: var(--primary);
+            color: white;
+        }
+        
+        .btn-primary:hover:not(:disabled) {
+            background: var(--primary-hover);
+        }
+        
+        .btn-secondary {
+            background: transparent;
+            color: var(--text-primary);
+            border: 1px solid var(--border);
+        }
+        
+        .btn-secondary:hover {
+            background: var(--bg-primary);
+        }
+        
+        .btn-success {
+            background: var(--success);
+            color: white;
+        }
+        
+        .btn-success:hover:not(:disabled) {
+            background: #7FAF3C;
+        }
+        
+        .content-wrapper {
+            padding: 32px;
+        }
+        
+        .card {
+            background: var(--bg-secondary);
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            box-shadow: 0 2px 4px var(--shadow);
+            transition: all 0.2s ease;
+        }
+        
+        .card:hover {
+            box-shadow: 0 4px 12px var(--shadow-hover);
+        }
+        
+        .card-header {
+            padding: 20px 24px;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        
+        .card-title {
+            font-size: 18px;
+            font-weight: 600;
+            color: var(--text-primary);
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        
+        .card-body {
+            padding: 24px;
+        }
+        
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 20px;
+            margin-bottom: 32px;
+        }
+        
+        .stat-card {
+            background: var(--bg-secondary);
+            border-radius: 8px;
+            padding: 24px;
+            border: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            gap: 20px;
+            transition: all 0.2s ease;
+        }
+        
+        .stat-card:hover {
+            box-shadow: 0 4px 12px var(--shadow-hover);
+            transform: translateY(-2px);
+        }
+        
+        .stat-icon {
+            width: 56px;
+            height: 56px;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            color: white;
+        }
+        
+        .stat-icon.blue { background: linear-gradient(135deg, #0078D4, #106EBE); }
+        .stat-icon.green { background: linear-gradient(135deg, #107C10, #0B5A08); }
+        .stat-icon.red { background: linear-gradient(135deg, #D13438, #A4262C); }
+        .stat-icon.purple { background: linear-gradient(135deg, var(--primary), var(--secondary)); }
+        .stat-icon.orange { background: linear-gradient(135deg, #F7630C, #CA5010); }
+        
+        .stat-info h3 {
+            font-size: 32px;
+            font-weight: 600;
+            color: var(--text-primary);
+            margin-bottom: 4px;
+        }
+        
+        .stat-info p {
+            font-size: 13px;
+            color: var(--text-secondary);
+            font-weight: 500;
+        }
+        
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        
+        thead {
+            background: var(--bg-primary);
+        }
+        
+        th {
+            padding: 12px 16px;
+            text-align: left;
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        td {
+            padding: 16px;
+            border-bottom: 1px solid var(--border);
+            font-size: 14px;
+            color: var(--text-primary);
+        }
+        
+        tr:hover {
+            background: var(--bg-primary);
+        }
+        
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        
+        .badge-success {
+            background: #DFF6DD;
+            color: #107C10;
+        }
+        
+        .badge-info {
+            background: #F0F9FF;
+            color: #0078D4;
+        }
+        
+        .form-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 24px;
+            margin-bottom: 24px;
+        }
+        
+        .form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        
+        .form-label {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+        
+        .required {
+            color: var(--danger);
+        }
+        
+        .form-input, .form-select {
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            font-size: 14px;
+            transition: all 0.2s ease;
+            background: var(--bg-secondary);
+            color: var(--text-primary);
+        }
+        
+        .form-input:focus, .form-select:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 1px var(--primary);
+        }
+        
+        .video-wrapper {
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            position: relative;
+            aspect-ratio: 4/3;
+            margin-bottom: 16px;
+        }
+        
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        
+        .video-placeholder {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100%;
+            color: white;
+            gap: 16px;
+        }
+        
+        .video-placeholder i {
+            font-size: 64px;
+            opacity: 0.5;
+        }
+        
+        .recognition-result {
+            background: linear-gradient(135deg, #F0F9FF 0%, #E0F2FE 100%);
+            border: 2px solid #0078D4;
+            border-radius: 8px;
+            padding: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 24px;
+        }
+        
+        .result-avatar {
+            width: 64px;
+            height: 64px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, var(--primary), var(--secondary));
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 28px;
+            font-weight: 600;
+        }
+        
+        .result-info {
+            display: flex;
+            align-items: center;
+            gap: 20px;
+        }
+        
+        .result-details h3 {
+            font-size: 20px;
+            font-weight: 600;
+            color: var(--text-primary);
+            margin-bottom: 4px;
+        }
+        
+        .result-details p {
+            font-size: 14px;
+            color: var(--text-secondary);
+            margin-bottom: 8px;
+        }
+        
+        .confidence-bar {
+            width: 200px;
+            height: 8px;
+            background: #E1E1E1;
+            border-radius: 4px;
+            overflow: hidden;
+        }
+        
+        .confidence-fill {
+            height: 100%;
+            background: linear-gradient(90deg, var(--success), #6BB700);
+            transition: width 0.3s ease;
+        }
+        
+        .alert {
+            padding: 16px 20px;
+            border-radius: 8px;
+            margin-bottom: 24px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-size: 14px;
+            animation: slideDown 0.3s ease;
+        }
+        
+        @keyframes slideDown {
+            from {
+                opacity: 0;
+                transform: translateY(-10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+        
+        .alert-success {
+            background: #DFF6DD;
+            color: #107C10;
+            border-left: 4px solid #107C10;
+        }
+        
+        .alert-error {
+            background: #FDE7E9;
+            color: #A4262C;
+            border-left: 4px solid #A4262C;
+        }
+        
+        .alert-info {
+            background: #F0F9FF;
+            color: #0078D4;
+            border-left: 4px solid #0078D4;
+        }
+        
+        .status-indicator {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 16px;
+            border-radius: 6px;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        
+        .status-active {
+            background: #DFF6DD;
+            color: #107C10;
+        }
+        
+        .status-inactive {
+            background: #F3F2F1;
+            color: var(--text-secondary);
+        }
+        
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            animation: pulse 2s ease-in-out infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        
+        .status-active .status-dot {
+            background: #107C10;
+        }
+        
+        .status-inactive .status-dot {
+            background: var(--text-secondary);
+        }
+        
+        .spinner {
+            border: 3px solid rgba(91, 95, 199, 0.3);
+            border-radius: 50%;
+            border-top: 3px solid var(--primary);
+            width: 20px;
+            height: 20px;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: var(--text-secondary);
+        }
+        
+        .empty-state i {
+            font-size: 64px;
+            opacity: 0.3;
+            margin-bottom: 16px;
+        }
+        
+        .empty-state h3 {
+            font-size: 18px;
+            font-weight: 600;
+            margin-bottom: 8px;
+            color: var(--text-primary);
+        }
+        
+        .search-box {
+            position: relative;
+            flex: 1;
+            max-width: 400px;
+        }
+        
+        .search-box input {
+            width: 100%;
+            padding: 10px 40px 10px 16px;
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            font-size: 14px;
+        }
+        
+        .search-box i {
+            position: absolute;
+            right: 14px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--text-secondary);
+        }
+        
+        .filter-bar {
+            display: flex;
+            gap: 12px;
+            margin-bottom: 20px;
+            align-items: center;
+        }
+        
+        .date-filter {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+        
+        .hidden {
+            display: none !important;
+        }
+        
+        .info-box {
+            background: var(--bg-primary);
+            border-radius: 8px;
+            padding: 16px;
+            margin-top: 16px;
+        }
+        
+        .info-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 12px 0;
+            border-bottom: 1px solid var(--border);
+        }
+        
+        .info-item:last-child {
+            border-bottom: none;
+        }
+        
+        .info-label {
+            font-size: 13px;
+            color: var(--text-secondary);
+        }
+        
+        .info-value {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+        
+        .tips-box {
+            background: #FFF4CE;
+            border: 1px solid #FFB900;
+            border-radius: 8px;
+            padding: 16px;
+            margin-top: 20px;
+        }
+        
+        .tips-box h4 {
+            font-size: 14px;
+            font-weight: 600;
+            color: #F7630C;
+            margin-bottom: 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .tips-box ul {
+            list-style: none;
+            font-size: 13px;
+            color: #605E5C;
+            line-height: 1.8;
+        }
+        
+        .tips-box ul li:before {
+            content: "•";
+            color: #F7630C;
+            font-weight: bold;
+            display: inline-block;
+            width: 1em;
+        }
+        
+        @media (max-width: 768px) {
+            .sidebar {
+                transform: translateX(-280px);
+            }
+            
+            .main-content {
+                margin-left: 0;
+            }
+            
+            .content-wrapper {
+                padding: 20px;
+            }
+            
+            .stats-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .form-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <aside class="sidebar">
+        <div class="sidebar-header">
+            <div class="logo">
+                <div class="logo-icon">
+                    <i class="fas fa-user-shield"></i>
+                </div>
+                <div class="logo-text">
+                    <h1>Attendance Pro</h1>
+                    <p>AI-Powered Recognition</p>
+                </div>
+            </div>
+        </div>
+        
+        <nav class="nav-menu">
+            <div class="nav-section-title">Main Menu</div>
+            <button class="nav-item active" onclick="navigateTo('dashboard')">
+                <i class="fas fa-home"></i>
+                <span>Dashboard</span>
+            </button>
+            <button class="nav-item" onclick="navigateTo('recognition')">
+                <i class="fas fa-camera"></i>
+                <span>Live Recognition</span>
+            </button>
+            
+            <div class="nav-section-title">Management</div>
+            <button class="nav-item" onclick="navigateTo('register')">
+                <i class="fas fa-user-plus"></i>
+                <span>Register Student</span>
+            </button>
+            <button class="nav-item" onclick="navigateTo('students')">
+                <i class="fas fa-users"></i>
+                <span>All Students</span>
+            </button>
+            <button class="nav-item" onclick="navigateTo('reports')">
+                <i class="fas fa-chart-bar"></i>
+                <span>Reports</span>
+            </button>
+        </nav>
+        
+        <div class="sidebar-footer">
+            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+                <div style="width: 8px; height: 8px; background: #107C10; border-radius: 50%;"></div>
+                <span>System Online</span>
+            </div>
+            <div>© 2024 Attendance Pro</div>
+        </div>
+    </aside>
+
+    <main class="main-content">
+        <!-- Dashboard Page -->
+        <div id="page-dashboard" class="page">
+            <div class="topbar">
+                <h1 class="topbar-title">Dashboard</h1>
+                <div class="topbar-actions">
+                    <div class="search-box">
+                        <input type="text" placeholder="Search attendance..." id="search-input" onkeyup="filterAttendance()">
+                        <i class="fas fa-search"></i>
+                    </div>
+                    <button class="btn btn-secondary" onclick="loadDashboard()">
+                        <i class="fas fa-sync-alt"></i>
+                        Refresh
+                    </button>
+                    <button class="btn btn-primary" onclick="exportCSV()">
+                        <i class="fas fa-download"></i>
+                        Export CSV
+                    </button>
+                </div>
+            </div>
+            
+            <div class="content-wrapper">
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-icon blue">
+                            <i class="fas fa-users"></i>
+                        </div>
+                        <div class="stat-info">
+                            <h3 id="stat-total">0</h3>
+                            <p>Total Students</p>
+                        </div>
+                    </div>
+                    
+                    <div class="stat-card">
+                        <div class="stat-icon green">
+                            <i class="fas fa-check-circle"></i>
+                        </div>
+                        <div class="stat-info">
+                            <h3 id="stat-present">0</h3>
+                            <p>Present Today</p>
+                        </div>
+                    </div>
+                    
+                    <div class="stat-card">
+                        <div class="stat-icon red">
+                            <i class="fas fa-times-circle"></i>
+                        </div>
+                        <div class="stat-info">
+                            <h3 id="stat-absent">0</h3>
+                            <p>Absent Today</p>
+                        </div>
+                    </div>
+                    
+                    <div class="stat-card">
+                        <div class="stat-icon purple">
+                            <i class="fas fa-percentage"></i>
+                        </div>
+                        <div class="stat-info">
+                            <h3 id="stat-rate">0%</h3>
+                            <p>Attendance Rate</p>
+                        </div>
+                    </div>
+                    
+                    <div class="stat-card">
+                        <div class="stat-icon orange">
+                            <i class="fas fa-calendar-week"></i>
+                        </div>
+                        <div class="stat-info">
+                            <h3 id="stat-week">0</h3>
+                            <p>This Week Total</p>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="card">
+                    <div class="card-header">
+                        <h2 class="card-title">
+                            <i class="fas fa-clock"></i>
+                            Recent Attendance
+                        </h2>
+                        <div class="filter-bar">
+                            <select class="form-select" id="date-filter" onchange="filterByDate()">
+                                <option value="">All Dates</option>
+                                <option value="today">Today</option>
+                                <option value="week">This Week</option>
+                                <option value="month">This Month</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="table-container">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Student ID</th>
+                                        <th>Name</th>
+                                        <th>Course</th>
+                                        <th>Timestamp</th>
+                                        <th>Confidence</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="attendance-table">
+                                    <tr>
+                                        <td colspan="6">
+                                            <div class="empty-state">
+                                                <i class="fas fa-clipboard-list"></i>
+                                                <h3>No Attendance Records</h3>
+                                                <p>Start taking attendance to see records here</p>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Register Page -->
+        <div id="page-register" class="page hidden">
+            <div class="topbar">
+                <h1 class="topbar-title">Register New Student</h1>
+            </div>
+            
+            <div class="content-wrapper">
+                <div id="register-alert"></div>
+                
+                <div class="card">
+                    <div class="card-body">
+                        <form id="register-form">
+                            <div class="form-grid">
+                                <div class="form-group">
+                                    <label class="form-label">
+                                        Student ID <span class="required">*</span>
+                                    </label>
+                                    <input type="text" class="form-input" id="student-id" required placeholder="e.g., STU001">
+                                </div>
+                                
+                                <div class="form-group">
+                                    <label class="form-label">
+                                        Full Name <span class="required">*</span>
+                                    </label>
+                                    <input type="text" class="form-input" id="student-name" required placeholder="e.g., John Doe">
+                                </div>
+                                
+                                <div class="form-group">
+                                    <label class="form-label">Course / Class</label>
+                                    <input type="text" class="form-input" id="student-course" placeholder="e.g., Computer Science">
+                                </div>
+                            </div>
+                            
+                            <div class="form-group" style="margin-bottom: 24px;">
+                                <label class="form-label">Student Photo <span class="required">*</span></label>
+                                <div class="video-wrapper" id="register-video-container">
+                                    <video id="register-video" autoplay playsinline></video>
+                                    <canvas id="register-canvas" style="display: none;"></canvas>
+                                    <div id="register-placeholder" class="video-placeholder">
+                                        <i class="fas fa-camera"></i>
+                                        <p>Click "Start Camera" to capture photo</p>
+                                    </div>
+                                    <img id="captured-image" style="display: none; width: 100%; height: 100%; object-fit: cover;">
+                                </div>
+                                
+                                <div style="display: flex; gap: 12px;">
+                                    <button type="button" class="btn btn-secondary" onclick="startRegisterCamera()" id="start-camera-btn">
+                                        <i class="fas fa-video"></i>
+                                        Start Camera
+                                    </button>
+                                    <button type="button" class="btn btn-primary" onclick="capturePhoto()" id="capture-btn" style="display: none;">
+                                        <i class="fas fa-camera"></i>
+                                        Capture Photo
+                                    </button>
+                                    <button type="button" class="btn btn-secondary" onclick="retakePhoto()" id="retake-btn" style="display: none;">
+                                        <i class="fas fa-redo"></i>
+                                        Retake
+                                    </button>
+                                </div>
+                            </div>
+                            
+                            <button type="submit" class="btn btn-primary" id="register-submit-btn" style="width: 100%; padding: 14px;">
+                                <i class="fas fa-user-check"></i>
+                                Register Student
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Recognition Page -->
+        <div id="page-recognition" class="page hidden">
+            <div class="topbar">
+                <h1 class="topbar-title">Live Face Recognition</h1>
+                <div class="topbar-actions">
+                    <div id="recognition-status-indicator" class="status-indicator status-inactive">
+                        <div class="status-dot"></div>
+                        <span>Inactive</span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="content-wrapper">
+                <div id="recognition-alert"></div>
+                
+                <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 24px;">
+                    <div>
+                        <div class="card">
+                            <div class="card-body">
+                                <div class="video-wrapper">
+                                    <video id="recognition-video" autoplay playsinline></video>
+                                    <canvas id="recognition-canvas" style="display: none;"></canvas>
+                                    <div id="recognition-placeholder" class="video-placeholder">
+                                        <i class="fas fa-video"></i>
+                                        <p>Click "Start Recognition" to begin</p>
+                                    </div>
+                                </div>
+                                
+                                <div style="display: flex; gap: 12px; margin-top: 20px;">
+                                    <button class="btn btn-primary" onclick="startRecognition()" id="start-recognition-btn" style="flex: 1;">
+                                        <i class="fas fa-play"></i>
+                                        Start Recognition
+                                    </button>
+                                    <button class="btn btn-secondary" onclick="stopRecognition()" id="stop-recognition-btn" style="display: none; flex: 1;">
+                                        <i class="fas fa-stop"></i>
+                                        Stop Recognition
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div id="recognition-result" class="recognition-result hidden">
+                            <div class="result-info">
+                                <div class="result-avatar" id="result-avatar">?</div>
+                                <div class="result-details">
+                                    <h3 id="result-name">-</h3>
+                                    <p><strong>ID:</strong> <span id="result-id">-</span> | <strong>Course:</strong> <span id="result-course">-</span></p>
+                                    <div>
+                                        <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 4px;">
+                                            Confidence: <span id="confidence-text">0%</span>
+                                        </div>
+                                        <div class="confidence-bar">
+                                            <div class="confidence-fill" id="confidence-fill" style="width: 0%"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <button class="btn btn-success" onclick="markAttendance()" id="mark-attendance-btn" style="padding: 14px 32px;">
+                                <i class="fas fa-check"></i>
+                                Mark Present
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div>
+                        <div class="card">
+                            <div class="card-header">
+                                <h3 class="card-title">
+                                    <i class="fas fa-info-circle"></i>
+                                    Recognition Info
+                                </h3>
+                            </div>
+                            <div class="card-body">
+                                <div class="info-box">
+                                    <div class="info-item">
+                                        <span class="info-label">Detected Face</span>
+                                        <span class="info-value" id="detected-face">None</span>
+                                    </div>
+                                    <div class="info-item">
+                                        <span class="info-label">Status</span>
+                                        <span class="info-value" id="recognition-result-status">Waiting...</span>
+                                    </div>
+                                    <div class="info-item">
+                                        <span class="info-label">Confidence</span>
+                                        <span class="info-value" id="confidence-display" style="color: var(--primary);">0%</span>
+                                    </div>
+                                    <div class="info-item">
+                                        <span class="info-label">Last Scan</span>
+                                        <span class="info-value" id="last-scan">Never</span>
+                                    </div>
+                                </div>
+                                
+                                <div class="tips-box">
+                                    <h4><i class="fas fa-lightbulb"></i> Tips for Best Results</h4>
+                                    <ul>
+                                        <li>Ensure good lighting on your face</li>
+                                        <li>Look directly at the camera</li>
+                                        <li>Remove glasses if possible</li>
+                                        <li>Keep face centered in frame</li>
+                                        <li>Avoid covering your face</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Students Page -->
+        <div id="page-students" class="page hidden">
+            <div class="topbar">
+                <h1 class="topbar-title">All Students</h1>
+                <div class="topbar-actions">
+                    <button class="btn btn-secondary" onclick="loadStudents()">
+                        <i class="fas fa-sync-alt"></i>
+                        Refresh
+                    </button>
+                    <button class="btn btn-primary" onclick="navigateTo('register')">
+                        <i class="fas fa-user-plus"></i>
+                        Add New Student
+                    </button>
+                </div>
+            </div>
+            
+            <div class="content-wrapper">
+                <div class="card">
+                    <div class="card-body">
+                        <div class="table-container">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Student ID</th>
+                                        <th>Name</th>
+                                        <th>Course</th>
+                                        <th>Registered Date</th>
+                                        <th>Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="students-table">
+                                    <tr>
+                                        <td colspan="5">
+                                            <div class="empty-state">
+                                                <i class="fas fa-user-friends"></i>
+                                                <h3>No Students Registered</h3>
+                                                <p>Register your first student to get started</p>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Reports Page -->
+        <div id="page-reports" class="page hidden">
+            <div class="topbar">
+                <h1 class="topbar-title">Reports & Analytics</h1>
+                <div class="topbar-actions">
+                    <button class="btn btn-primary" onclick="generateReport()">
+                        <i class="fas fa-file-pdf"></i>
+                        Generate Report
+                    </button>
+                </div>
+            </div>
+            
+            <div class="content-wrapper">
+                <div class="alert alert-info">
+                    <i class="fas fa-info-circle"></i>
+                    <span>Advanced reporting features coming soon! For now, use the Export CSV function from the Dashboard.</span>
+                </div>
+                
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-icon blue">
+                            <i class="fas fa-chart-line"></i>
+                        </div>
+                        <div class="stat-info">
+                            <h3 id="report-avg-rate">0%</h3>
+                            <p>Average Attendance</p>
+                        </div>
+                    </div>
+                    
+                    <div class="stat-card">
+                        <div class="stat-icon green">
+                            <i class="fas fa-trophy"></i>
+                        </div>
+                        <div class="stat-info">
+                            <h3 id="report-best-student">-</h3>
+                            <p>Best Attendance</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        let registerStream = null;
+        let recognitionStream = null;
+        let recognitionInterval = null;
+        let capturedImage = null;
+        let currentStudent = null;
+        let allAttendanceData = [];
+        
+        const API_BASE = 'http://127.0.0.1:5000/api';
+
+        document.addEventListener('DOMContentLoaded', () => {
+            navigateTo('dashboard');
+            loadDashboard();
+            setInterval(() => {
+                const currentPage = document.querySelector('.page:not(.hidden)').id;
+                if (currentPage === 'page-dashboard') {
+                    loadDashboard();
+                }
+            }, 30000);
+        });
+
+        function navigateTo(page) {
+            document.querySelectorAll('.page').forEach(p => p.classList.add('hidden'));
+            document.getElementById(`page-${page}`).classList.remove('hidden');
+            
+            document.querySelectorAll('.nav-item').forEach(item => {
+                item.classList.remove('active');
+            });
+            event.target.closest('.nav-item').classList.add('active');
+            
+            if (page === 'dashboard') loadDashboard();
+            if (page === 'students') loadStudents();
+        }
+
+        async function loadDashboard() {
+            try {
+                const [statsRes, attendanceRes] = await Promise.all([
+                    fetch(`${API_BASE}/stats`),
+                    fetch(`${API_BASE}/attendance`)
+                ]);
+                
+                const statsData = await statsRes.json();
+                const attendanceData = await attendanceRes.json();
+                
+                if (statsData.success) {
+                    document.getElementById('stat-total').textContent = statsData.stats.total_students;
+                    document.getElementById('stat-present').textContent = statsData.stats.present_today;
+                    document.getElementById('stat-absent').textContent = statsData.stats.absent_today;
+                    document.getElementById('stat-rate').textContent = statsData.stats.attendance_rate + '%';
+                    document.getElementById('stat-week').textContent = statsData.stats.week_total;
+                }
+                
+                if (attendanceData.success) {
+                    allAttendanceData = attendanceData.attendance;
+                    renderAttendanceTable(allAttendanceData);
+                }
+            } catch (error) {
+                console.error('Error loading dashboard:', error);
+                showAlert('dashboard', 'Error loading data. Please refresh.', 'error');
+            }
+        }
+
+        function renderAttendanceTable(data) {
+            const tbody = document.getElementById('attendance-table');
+            
+            if (data.length === 0) {
+                tbody.innerHTML = `
+                    <tr>
+                        <td colspan="6">
+                            <div class="empty-state">
+                                <i class="fas fa-clipboard-list"></i>
+                                <h3>No Attendance Records</h3>
+                                <p>Start taking attendance to see records here</p>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            } else {
+                tbody.innerHTML = data.slice(0, 50).map(record => `
+                    <tr>
+                        <td><strong>${record.student_id}</strong></td>
+                        <td>${record.name}</td>
+                        <td>${record.course || 'N/A'}</td>
+                        <td>${new Date(record.timestamp).toLocaleString()}</td>
+                        <td>
+                            <span class="badge badge-info">
+                                ${(record.confidence * 100).toFixed(1)}%
+                            </span>
+                        </td>
+                        <td>
+                            <span class="badge badge-success">
+                                <i class="fas fa-check-circle"></i>
+                                Present
+                            </span>
+                        </td>
+                    </tr>
+                `).join('');
+            }
+        }
+
+        function filterAttendance() {
+            const searchTerm = document.getElementById('search-input').value.toLowerCase();
+            const filtered = allAttendanceData.filter(record => 
+                record.student_id.toLowerCase().includes(searchTerm) ||
+                record.name.toLowerCase().includes(searchTerm) ||
+                (record.course && record.course.toLowerCase().includes(searchTerm))
+            );
+            renderAttendanceTable(filtered);
+        }
+
+        function filterByDate() {
+            const filter = document.getElementById('date-filter').value;
+            const now = new Date();
+            let filtered = allAttendanceData;
+            
+            if (filter === 'today') {
+                filtered = allAttendanceData.filter(r => 
+                    new Date(r.timestamp).toDateString() === now.toDateString()
+                );
+            } else if (filter === 'week') {
+                const weekAgo = new Date(now - 7 * 24 * 60 * 60 * 1000);
+                filtered = allAttendanceData.filter(r => new Date(r.timestamp) >= weekAgo);
+            } else if (filter === 'month') {
+                const monthAgo = new Date(now - 30 * 24 * 60 * 60 * 1000);
+                filtered = allAttendanceData.filter(r => new Date(r.timestamp) >= monthAgo);
+            }
+            
+            renderAttendanceTable(filtered);
+        }
+
+        async function exportCSV() {
+            try {
+                window.open(`${API_BASE}/export-csv`, '_blank');
+                showAlert('dashboard', 'CSV file downloaded successfully!', 'success');
+            } catch (error) {
+                showAlert('dashboard', 'Error exporting CSV', 'error');
+            }
+        }
+
+        async function startRegisterCamera() {
+            try {
+                registerStream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { width: 640, height: 480 } 
+                });
+                const video = document.getElementById('register-video');
+                video.srcObject = registerStream;
+                video.style.display = 'block';
+                
+                document.getElementById('register-placeholder').style.display = 'none';
+                document.getElementById('start-camera-btn').style.display = 'none';
+                document.getElementById('capture-btn').style.display = 'inline-flex';
+            } catch (error) {
+                showAlert('register', 'Could not access camera. Please check permissions.', 'error');
+            }
+        }
+
+        function capturePhoto() {
+            const video = document.getElementById('register-video');
+            const canvas = document.getElementById('register-canvas');
+            const ctx = canvas.getContext('2d');
+            
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.drawImage(video, 0, 0);
+            
+            capturedImage = canvas.toDataURL('image/jpeg');
+            
+            const img = document.getElementById('captured-image');
+            img.src = capturedImage;
+            img.style.display = 'block';
+            video.style.display = 'none';
+            
+            document.getElementById('capture-btn').style.display = 'none';
+            document.getElementById('retake-btn').style.display = 'inline-flex';
+            
+            if (registerStream) {
+                registerStream.getTracks().forEach(track => track.stop());
+            }
+        }
+
+        function retakePhoto() {
+            capturedImage = null;
+            document.getElementById('captured-image').style.display = 'none';
+            document.getElementById('retake-btn').style.display = 'none';
+            startRegisterCamera();
+        }
+
+        document.getElementById('register-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            if (!capturedImage) {
+                showAlert('register', 'Please capture a photo first', 'error');
+                return;
+            }
+            
+            const submitBtn = document.getElementById('register-submit-btn');
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<div class="spinner"></div> Registering...';
+            
+            try {
+                const response = await fetch(`${API_BASE}/register`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        student_id: document.getElementById('student-id').value,
+                        name: document.getElementById('student-name').value,
+                        course: document.getElementById('student-course').value,
+                        image: capturedImage
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    showAlert('register', data.message, 'success');
+                    document.getElementById('register-form').reset();
+                    document.getElementById('captured-image').style.display = 'none';
+                    document.getElementById('retake-btn').style.display = 'none';
+                    document.getElementById('start-camera-btn').style.display = 'inline-flex';
+                    document.getElementById('register-placeholder').style.display = 'flex';
+                    capturedImage = null;
+                } else {
+                    showAlert('register', data.message, 'error');
+                }
+            } catch (error) {
+                showAlert('register', 'Error registering student. Please try again.', 'error');
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<i class="fas fa-user-check"></i> Register Student';
+            }
+        });
+
+        async function startRecognition() {
+            try {
+                recognitionStream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { width: 640, height: 480 } 
+                });
+                const video = document.getElementById('recognition-video');
+                video.srcObject = recognitionStream;
+                video.style.display = 'block';
+                
+                document.getElementById('recognition-placeholder').style.display = 'none';
+                document.getElementById('start-recognition-btn').style.display = 'none';
+                document.getElementById('stop-recognition-btn').style.display = 'inline-flex';
+                
+                const indicator = document.getElementById('recognition-status-indicator');
+                indicator.className = 'status-indicator status-active';
+                indicator.innerHTML = '<div class="status-dot"></div><span>Active</span>';
+                
+                document.getElementById('recognition-result-status').textContent = 'Scanning...';
+                
+                recognitionInterval = setInterval(recognizeFace, 2000);
+            } catch (error) {
+                showAlert('recognition', 'Could not access camera. Please check permissions.', 'error');
+            }
+        }
+
+        function stopRecognition() {
+            if (recognitionStream) {
+                recognitionStream.getTracks().forEach(track => track.stop());
+            }
+            if (recognitionInterval) {
+                clearInterval(recognitionInterval);
+            }
+            
+            document.getElementById('recognition-video').style.display = 'none';
+            document.getElementById('recognition-placeholder').style.display = 'flex';
+            document.getElementById('start-recognition-btn').style.display = 'inline-flex';
+            document.getElementById('stop-recognition-btn').style.display = 'none';
+            document.getElementById('recognition-result').classList.add('hidden');
+            
+            const indicator = document.getElementById('recognition-status-indicator');
+            indicator.className = 'status-indicator status-inactive';
+            indicator.innerHTML = '<div class="status-dot"></div><span>Inactive</span>';
+            
+            document.getElementById('detected-face').textContent = 'None';
+            document.getElementById('recognition-result-status').textContent = 'Waiting...';
+            document.getElementById('confidence-display').textContent = '0%';
+        }
+
+        async function recognizeFace() {
+            const video = document.getElementById('recognition-video');
+            const canvas = document.getElementById('recognition-canvas');
+            const ctx = canvas.getContext('2d');
+            
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            ctx.drawImage(video, 0, 0);
+            
+            const imageData = canvas.toDataURL('image/jpeg');
+            
+            try {
+                const response = await fetch(`${API_BASE}/recognize`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ image: imageData })
+                });
+                
+                const data = await response.json();
+                
+                document.getElementById('last-scan').textContent = new Date().toLocaleTimeString();
+                
+                if (data.success && data.recognized) {
+                    currentStudent = data.student;
+                    const confidence = (data.student.confidence * 100).toFixed(1);
+                    
+                    document.getElementById('detected-face').textContent = data.student.name;
+                    document.getElementById('recognition-result-status').textContent = 'Recognized!';
+                    document.getElementById('confidence-display').textContent = confidence + '%';
+                    
+                    document.getElementById('result-avatar').textContent = data.student.name.charAt(0);
+                    document.getElementById('result-name').textContent = data.student.name;
+                    document.getElementById('result-id').textContent = data.student.student_id;
+                    document.getElementById('result-course').textContent = data.student.course || 'N/A';
+                    document.getElementById('confidence-text').textContent = confidence + '%';
+                    document.getElementById('confidence-fill').style.width = confidence + '%';
+                    
+                    document.getElementById('recognition-result').classList.remove('hidden');
+                } else {
+                    document.getElementById('detected-face').textContent = 'Unknown';
+                    document.getElementById('recognition-result-status').textContent = 'Not Recognized';
+                    document.getElementById('recognition-result').classList.add('hidden');
+                }
+            } catch (error) {
+                console.error('Recognition error:', error);
+            }
+        }
+
+        async function markAttendance() {
+            if (!currentStudent) return;
+            
+            const btn = document.getElementById('mark-attendance-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<div class="spinner"></div> Marking...';
+            
+            try {
+                const response = await fetch(`${API_BASE}/mark-attendance`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        student_id: currentStudent.student_id,
+                        confidence: currentStudent.confidence
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    showAlert('recognition', `Attendance marked for ${currentStudent.name}!`, 'success');
+                    document.getElementById('recognition-result').classList.add('hidden');
+                    currentStudent = null;
+                } else {
+                    showAlert('recognition', data.message, 'error');
+                }
+            } catch (error) {
+                showAlert('recognition', 'Error marking attendance', 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-check"></i> Mark Present';
+            }
+        }
+
+        async function loadStudents() {
+            try {
+                const response = await fetch(`${API_BASE}/students`);
+                const data = await response.json();
+                
+                const tbody = document.getElementById('students-table');
+                
+                if (data.success && data.students.length > 0) {
+                    tbody.innerHTML = data.students.map(student => `
+                        <tr>
+                            <td><strong>${student.student_id}</strong></td>
+                            <td>${student.name}</td>
+                            <td>${student.course || 'N/A'}</td>
+                            <td>${new Date(student.created_at).toLocaleDateString()}</td>
+                            <td>
+                                <button class="btn btn-secondary" style="padding: 6px 12px; font-size: 12px;">
+                                    <i class="fas fa-eye"></i> View
+                                </button>
+                            </td>
+                        </tr>
+                    `).join('');
+                } else {
+                    tbody.innerHTML = `
+                        <tr>
+                            <td colspan="5">
+                                <div class="empty-state">
+                                    <i class="fas fa-user-friends"></i>
+                                    <h3>No Students Registered</h3>
+                                    <p>Register your first student to get started</p>
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                }
+            } catch (error) {
+                console.error('Error loading students:', error);
+            }
+        }
+
+        function showAlert(page, message, type) {
+            const alertDiv = document.getElementById(`${page}-alert`);
+            alertDiv.innerHTML = `
+                <div class="alert alert-${type}">
+                    <i class="fas fa-${type === 'success' ? 'check-circle' : type === 'error' ? 'exclamation-circle' : 'info-circle'}"></i>
+                    <span>${message}</span>
+                </div>
+            `;
+            setTimeout(() => {
+                alertDiv.innerHTML = '';
+            }, 5000);
+        }
+
+        function generateReport() {
+            showAlert('dashboard', 'Report generation feature coming soon!', 'info');
+        }
+    </script>
+</body>
+</html>
