@@ -4,30 +4,30 @@
  * Database connection and system settings
  */
 
-// Error reporting (set to 0 in production)
+// Error reporting: errors are hidden unless APP_DEBUG=1
 error_reporting(E_ALL);
-ini_set('display_errors', 1);
+ini_set('display_errors', getenv('APP_DEBUG') === '1' ? '1' : '0');
 
 // Start session
 session_start();
 
 // Database configuration
-define('DB_HOST', 'localhost');
-define('DB_USER', 'root');
-define('DB_PASS', '');
-define('DB_NAME', 'farce_attendance');
+define('DB_HOST', getenv('DB_HOST') ?: 'localhost');
+define('DB_USER', getenv('DB_USER') ?: 'root');
+define('DB_PASS', getenv('DB_PASS') ?: '');
+define('DB_NAME', getenv('DB_NAME') ?: 'farce_attendance');
 
 // System paths
-define('BASE_URL', 'http://localhost/farce/');
+define('BASE_URL', getenv('BASE_URL') ?: 'http://localhost/farce/');
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('FACE_DATA_DIR', __DIR__ . '/face_data/');
 
 // Email configuration (for notifications)
-define('SMTP_HOST', 'smtp.gmail.com');
-define('SMTP_PORT', 587);
-define('SMTP_USERNAME', 'your-email@gmail.com');
-define('SMTP_PASSWORD', 'your-app-password');
-define('SMTP_FROM_EMAIL', 'noreply@farce.edu');
+define('SMTP_HOST', getenv('SMTP_HOST') ?: 'smtp.gmail.com');
+define('SMTP_PORT', (int)(getenv('SMTP_PORT') ?: 587));
+define('SMTP_USERNAME', getenv('SMTP_USERNAME') ?: '');
+define('SMTP_PASSWORD', getenv('SMTP_PASSWORD') ?: '');
+define('SMTP_FROM_EMAIL', getenv('SMTP_FROM_EMAIL') ?: 'noreply@farce.edu');
 define('SMTP_FROM_NAME', 'F.A.R.C.E. System');
 
 // Session configuration
