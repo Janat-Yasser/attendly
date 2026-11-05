@@ -1,4 +1,5 @@
 <?php
+// Copyright (c) 2026 Janat Yasser. All rights reserved.
 /**
  * F.A.R.C.E. Backend Configuration
  * Database connection and system settings
