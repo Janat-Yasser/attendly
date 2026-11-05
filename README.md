@@ -55,4 +55,4 @@ To run the backend, serve the folder with PHP and MySQL (XAMPP works), create th
 
 ## License
 
-MIT
+© 2026 Janat Yasser. All rights reserved. See [LICENSE](LICENSE).
