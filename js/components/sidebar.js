@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Janat Yasser. All rights reserved.
 // Sidebar Component
 const Sidebar = {
     create(user, currentView, onViewChange, onLogout) {

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Janat Yasser. All rights reserved.
 // Students Management Page
 const StudentsPage = {
     render() {

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Janat Yasser. All rights reserved.
 // F.A.R.C.E. System Configuration
 const CONFIG = {
     API_URL: window.location.origin + '/farce/api',

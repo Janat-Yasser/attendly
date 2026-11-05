@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Janat Yasser. All rights reserved.
 // Login Page
 const LoginPage = {
     render(onLogin, error = '') {

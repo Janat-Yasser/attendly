@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Janat Yasser. All rights reserved.
 // API Handler - Switches between localStorage and PHP backend
 const API = {
     async call(endpoint, options = {}) {

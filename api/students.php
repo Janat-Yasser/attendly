@@ -1,4 +1,5 @@
 <?php
+// Copyright (c) 2026 Janat Yasser. All rights reserved.
 /**
  * F.A.R.C.E. Students API
  * Handles student management operations

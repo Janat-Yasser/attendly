@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Janat Yasser. All rights reserved.
 // Local Storage Database (for demo without backend)
 const DB = {
     users: [],
