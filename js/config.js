@@ -1,55 +1,14 @@
 // Copyright (c) 2026 Janat Yasser. All rights reserved.
-// F.A.R.C.E. System Configuration
+// Attendly settings.
+//
+// MODE
+//   'auto'   - use the PHP API if this folder is served by PHP, otherwise run the demo
+//   'server' - always use the PHP API in api/
+//   'demo'   - always run in the browser with sample data (nothing leaves the browser)
 const CONFIG = {
-    API_URL: window.location.origin + '/farce/api',
-    USE_LOCAL_STORAGE: true, // Set to false to use PHP backend
-    FACE_CONFIDENCE_THRESHOLD: 0.75,
-    SESSION_TIMEOUT: 3600000, // 1 hour in milliseconds
-};
-
-// Global state
-const STATE = {
-    currentUser: null,
-    currentView: 'login',
-    selectedClass: null,
-};
-
-// Helper functions
-const Utils = {
-    formatDate(date) {
-        if (!date) return '';
-        const d = new Date(date);
-        return d.toISOString().split('T')[0];
-    },
-    
-    formatPercentage(value) {
-        return parseFloat(value).toFixed(1) + '%';
-    },
-    
-    createElement(tag, className, text) {
-        const el = document.createElement(tag);
-        if (className) el.className = className;
-        if (text) el.textContent = text;
-        return el;
-    },
-    
-    clearElement(element) {
-        while (element.firstChild) {
-            element.removeChild(element.firstChild);
-        }
-    },
-    
-    showLoading(container) {
-        Utils.clearElement(container);
-        const loading = Utils.createElement('div', 'loading-container');
-        const loader = Utils.createElement('div', 'loader');
-        loading.appendChild(loader);
-        container.appendChild(loading);
-    },
-    
-    escapeHtml(text) {
-        const div = document.createElement('div');
-        div.textContent = text;
-        return div.innerHTML;
-    }
+    MODE: 'auto',
+    API_URL: 'api',
+    MIN_PASSWORD_LENGTH: 10,
+    // Mirrors config.php: a student is only "over the limit" once a class has met this often
+    MIN_SESSIONS_FOR_LIMIT: 4,
 };

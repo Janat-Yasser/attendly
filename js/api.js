@@ -1,230 +1,120 @@
 // Copyright (c) 2026 Janat Yasser. All rights reserved.
-// API Handler - Switches between localStorage and PHP backend
+// The only way pages talk to data. In server mode it calls the PHP API in
+// api/; in demo mode it calls DemoBackend, which has the same endpoints
+// and rules. Pages can't tell the difference.
+
+class ApiError extends Error {
+    constructor(message, status) {
+        super(message);
+        this.status = status;
+    }
+}
+
 const API = {
-    async call(endpoint, options = {}) {
-        if (CONFIG.USE_LOCAL_STORAGE) {
-            // Use local storage instead of backend
-            return this.handleLocalRequest(endpoint, options);
+    mode: null,   // 'server' | 'demo', settled by detectMode()
+
+    async detectMode() {
+        if (CONFIG.MODE !== 'auto') return (this.mode = CONFIG.MODE);
+        try {
+            const res = await fetch(`${CONFIG.API_URL}/auth.php?action=check`, { credentials: 'same-origin' });
+            const data = await res.json();   // PHP not running -> source code or 404 page -> not JSON
+            this.mode = typeof data.authenticated === 'boolean' ? 'server' : 'demo';
+        } catch {
+            this.mode = 'demo';
         }
-        
-        // Use PHP backend
-        const response = await fetch(`${CONFIG.API_URL}/${endpoint}`, {
-            credentials: 'include',
-            headers: {
-                'Content-Type': 'application/json',
-                ...options.headers
-            },
-            ...options
-        });
-        
-        const data = await response.json();
-        
-        if (!response.ok) {
-            throw new Error(data.error || 'API request failed');
+        return this.mode;
+    },
+
+    async request(path, body) {
+        let result;
+        if (this.mode === 'demo') {
+            result = await DemoBackend.handle(path, body);
+        } else {
+            let res;
+            try {
+                res = await fetch(`${CONFIG.API_URL}/${path}`, {
+                    method: body === undefined ? 'GET' : 'POST',
+                    credentials: 'same-origin',
+                    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+                    body: body === undefined ? undefined : JSON.stringify(body),
+                });
+            } catch {
+                throw new ApiError("Can't reach the server. Check your connection and try again.", 0);
+            }
+            let data;
+            try { data = await res.json(); } catch { data = { success: false, error: `The server sent an unexpected reply (${res.status})` }; }
+            result = { status: res.status, ...data };
         }
-        
+        if (!result.success) {
+            const err = new ApiError(result.error || 'Request failed', result.status);
+            if (result.status === 401 && path !== 'auth.php?action=login') App.sessionExpired();
+            throw err;
+        }
+        return result;
+    },
+
+    get(path) { return this.request(path).then((r) => r.data); },
+    post(path, body = {}) { return this.request(path, body); },
+
+    /** CSV exports: the browser downloads the PHP response directly; the demo builds the file itself. */
+    async download(path) {
+        if (this.mode === 'demo') {
+            const r = await this.request(path);
+            downloadText(r.file.name, r.file.csv);
+            return;
+        }
+        const a = h('a', { href: `${CONFIG.API_URL}/${path}`, download: '' });
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    },
+
+    async uploadCsv(path, file) {
+        if (this.mode === 'demo') return this.request(path, { csv: await file.text() });
+        const form = new FormData();
+        form.append('csv_file', file);
+        const res = await fetch(`${CONFIG.API_URL}/${path}`, { method: 'POST', credentials: 'same-origin', body: form });
+        const data = await res.json().catch(() => ({ success: false, error: 'Upload failed' }));
+        if (!data.success) throw new ApiError(data.error || 'Upload failed', res.status);
         return data;
     },
-    
-    handleLocalRequest(endpoint, options) {
-        // Simulate API calls with localStorage
-        const [resource, action] = endpoint.split('?');
-        const params = new URLSearchParams(action);
-        const actionName = params.get('action');
-        
-        // Simulate network delay
-        return new Promise((resolve) => {
-            setTimeout(() => {
-                try {
-                    const result = this.localHandlers[resource]?.[actionName]?.(options, params);
-                    resolve(result || { success: true });
-                } catch (error) {
-                    resolve({ error: error.message });
-                }
-            }, 300);
-        });
-    },
-    
-    localHandlers: {
-        'auth.php': {
-            login(options) {
-                const data = JSON.parse(options.body);
-                const user = DB.authenticateUser(data.email, data.password);
-                if (!user) {
-                    return { error: 'Invalid credentials' };
-                }
-                STATE.currentUser = user;
-                return {
-                    success: true,
-                    data: user
-                };
-            },
-            
-            logout() {
-                STATE.currentUser = null;
-                return { success: true };
-            },
-            
-            check() {
-                if (STATE.currentUser) {
-                    return {
-                        authenticated: true,
-                        user: STATE.currentUser
-                    };
-                }
-                return { authenticated: false };
-            }
-        },
-        
-        'students.php': {
-            list() {
-                return { success: true, data: DB.students };
-            },
-            
-            get(options, params) {
-                const id = params.get('id');
-                const student = DB.students.find(s => s.id === id);
-                if (!student) {
-                    return { error: 'Student not found' };
-                }
-                return { success: true, data: student };
-            },
-            
-            create(options) {
-                const data = JSON.parse(options.body);
-                const user = DB.createUser({
-                    email: data.email,
-                    password: 'student123',
-                    role: 'student',
-                    name: data.name
-                });
-                const student = DB.createStudent({
-                    userId: user.id,
-                    name: data.name,
-                    email: data.email,
-                    studentId: data.studentId
-                });
-                return {
-                    success: true,
-                    data: student,
-                    message: 'Student created successfully'
-                };
-            },
-            
-            delete(options) {
-                const data = JSON.parse(options.body);
-                DB.deleteStudent(data.id);
-                return {
-                    success: true,
-                    message: 'Student deleted successfully'
-                };
-            }
-        },
-        
-        'classes.php': {
-            list() {
-                return { success: true, data: DB.classes };
-            },
-            
-            create(options) {
-                const data = JSON.parse(options.body);
-                const cls = DB.createClass(data);
-                return {
-                    success: true,
-                    data: cls,
-                    message: 'Class created successfully'
-                };
-            },
-            
-            enroll(options) {
-                const data = JSON.parse(options.body);
-                DB.enrollStudent(data.class_id, data.student_id);
-                return {
-                    success: true,
-                    message: 'Student enrolled successfully'
-                };
-            }
-        },
-        
-        'attendance.php': {
-            mark(options) {
-                const data = JSON.parse(options.body);
-                DB.markAttendance(data);
-                return {
-                    success: true,
-                    message: 'Attendance marked successfully'
-                };
-            },
-            
-            get_class_attendance(options, params) {
-                const classId = params.get('class_id');
-                const records = DB.getAttendanceByClass(classId);
-                return { success: true, data: records };
-            },
-            
-            get_student_attendance(options, params) {
-                const studentId = params.get('student_id');
-                const records = DB.getAttendanceByStudent(studentId);
-                return { success: true, data: records };
-            }
-        }
-    },
-    
-    // Convenience methods
+
     auth: {
-        login: (email, password) => API.call('auth.php?action=login', {
-            method: 'POST',
-            body: JSON.stringify({ email, password })
-        }),
-        
-        logout: () => API.call('auth.php?action=logout'),
-        
-        check: () => API.call('auth.php?action=check')
+        check: () => API.request('auth.php?action=check'),
+        login: (email, password) => API.post('auth.php?action=login', { email, password }),
+        logout: () => API.post('auth.php?action=logout'),
+        register: (data) => API.post('auth.php?action=register', data),
+        resetPassword: (userId) => API.post('auth.php?action=reset_password', { user_id: userId }),
+        changePassword: (current, next) => API.post('auth.php?action=change_password', { current_password: current, new_password: next }),
     },
-    
-    students: {
-        list: () => API.call('students.php?action=list'),
-        
-        create: (data) => API.call('students.php?action=create', {
-            method: 'POST',
-            body: JSON.stringify(data)
-        }),
-        
-        delete: (id) => API.call('students.php?action=delete', {
-            method: 'POST',
-            body: JSON.stringify({ id })
-        })
-    },
-    
     teachers: {
-        create: (data) => API.call('auth.php?action=register', {
-            method: 'POST',
-            body: JSON.stringify({ ...data, role: 'teacher' })
-        })
+        list: () => API.get('teachers.php?action=list'),
+        remove: (id) => API.post('teachers.php?action=delete', { id }),
     },
-    
+    students: {
+        list: () => API.get('students.php?action=list'),
+        get: (id) => API.get(`students.php?action=get${id ? `&id=${id}` : ''}`),
+        update: (data) => API.post('students.php?action=update', data),
+        remove: (id) => API.post('students.php?action=delete', { id }),
+        exportCsv: () => API.download('students.php?action=export_csv'),
+        importCsv: (file) => API.uploadCsv('students.php?action=import_csv', file),
+    },
     classes: {
-        list: () => API.call('classes.php?action=list'),
-        
-        create: (data) => API.call('classes.php?action=create', {
-            method: 'POST',
-            body: JSON.stringify(data)
-        }),
-        
-        enroll: (classId, studentId) => API.call('classes.php?action=enroll', {
-            method: 'POST',
-            body: JSON.stringify({ class_id: classId, student_id: studentId })
-        })
+        list: () => API.get('classes.php?action=list'),
+        get: (id) => API.get(`classes.php?action=get&id=${id}`),
+        create: (data) => API.post('classes.php?action=create', data),
+        update: (data) => API.post('classes.php?action=update', data),
+        remove: (id) => API.post('classes.php?action=delete', { id }),
+        enroll: (classId, studentId) => API.post('classes.php?action=enroll', { class_id: classId, student_id: studentId }),
+        unenroll: (classId, studentId) => API.post('classes.php?action=unenroll', { class_id: classId, student_id: studentId }),
     },
-    
     attendance: {
-        mark: (data) => API.call('attendance.php?action=mark', {
-            method: 'POST',
-            body: JSON.stringify(data)
-        }),
-        
-        getClassAttendance: (classId) => API.call(`attendance.php?action=get_class_attendance&class_id=${classId}`),
-        
-        getStudentAttendance: (studentId) => API.call(`attendance.php?action=get_student_attendance&student_id=${studentId}`)
-    }
+        saveSession: (classId, date, marks) => API.post('attendance.php?action=save_session', { class_id: classId, date, marks }),
+        forClass: (classId, date) => API.get(`attendance.php?action=get_class_attendance&class_id=${classId}${date ? `&date=${date}` : ''}`),
+        forStudent: (studentId) => API.get(`attendance.php?action=get_student_attendance${studentId ? `&student_id=${studentId}` : ''}`),
+        excuse: (id, notes) => API.post('attendance.php?action=excuse', { attendance_id: id, notes }),
+        cancelSession: (classId, date) => API.post('attendance.php?action=cancel_session', { class_id: classId, date }),
+        report: (classId, month) => API.download(`attendance.php?action=report&class_id=${classId}&month=${month}`),
+        overview: () => API.get('attendance.php?action=overview'),
+    },
 };
