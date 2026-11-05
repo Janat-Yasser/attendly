@@ -1,589 +1,277 @@
 <?php
 // Copyright (c) 2026 Janat Yasser. All rights reserved.
 /**
- * F.A.R.C.E. Attendance API
- * Handles attendance marking and face recognition
+ * Attendly attendance API
+ *   POST save_session   - the whole roster for one class and date (the main way to take attendance)
+ *   POST mark           - one student
+ *   GET  get_class_attendance, GET get_student_attendance
+ *   POST excuse         - turn one mark into "excused" with a note
+ *   POST cancel_session - a cancelled lecture: every absence that day becomes excused
+ *   GET  report         - CSV for one class and month
+ *   GET  overview       - admin dashboard numbers and the at-risk list
+ * Teachers can only touch the classes they teach.
  */
 
-require_once '../config.php';
+require_once __DIR__ . '/../config.php';
 
-$action = $_GET['action'] ?? '';
+const STATUSES = ['present', 'absent', 'excused'];
 
-switch ($action) {
-    case 'mark':
-        markAttendance();
-        break;
-        
-    case 'mark_face':
-        markAttendanceWithFace();
-        break;
-        
-    case 'bulk_mark':
-        bulkMarkAttendance();
-        break;
-        
-    case 'get_class_attendance':
-        getClassAttendance();
-        break;
-        
-    case 'get_student_attendance':
-        getStudentAttendance();
-        break;
-        
-    case 'excuse_absence':
-        excuseAbsence();
-        break;
-        
-    case 'cancel_lecture':
-        cancelLecture();
-        break;
-        
-    case 'generate_report':
-        generateReport();
-        break;
-        
-    default:
-        errorResponse('Invalid action');
+switch ($_GET['action'] ?? '') {
+    case 'save_session':           saveSession(); break;
+    case 'mark':                   markOne(); break;
+    case 'get_class_attendance':   getClassAttendance(); break;
+    case 'get_student_attendance': getStudentAttendance(); break;
+    case 'excuse':                 excuse(); break;
+    case 'cancel_session':         cancelSession(); break;
+    case 'report':                 report(); break;
+    case 'overview':               overview(); break;
+    default:                       errorResponse('Invalid action');
 }
 
-/**
- * Mark attendance manually
- */
-function markAttendance() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
+function readDate($value) {
+    $date = $value ?: date('Y-m-d');
+    if (!isValidDate($date)) errorResponse('Date must look like 2026-11-05');
+    if ($date > date('Y-m-d')) errorResponse("You can't take attendance for a future date");
+    return $date;
+}
+
+function upsertMark($classId, $studentId, $date, $status, $userId, $notes = null) {
+    db()->prepare('
+        INSERT INTO attendance (class_id, student_id, date, status, notes, marked_by)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE status = VALUES(status), notes = VALUES(notes), marked_by = VALUES(marked_by)
+    ')->execute([$classId, $studentId, $date, $status, $notes, $userId]);
+}
+
+function saveSession() {
+    requireMethod('POST');
     $user = requireAuth(['teacher', 'admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    
-    $classId = $input['class_id'] ?? $input['classId'] ?? null;
-    $studentId = $input['student_id'] ?? $input['studentId'] ?? null;
-    $date = $input['date'] ?? date('Y-m-d');
-    $status = $input['status'] ?? 'present';
-    
-    if (!$classId || !$studentId) {
-        errorResponse('Class ID and Student ID are required');
+    $input = jsonInput();
+    $class = requireClassAccess($user, $input['class_id'] ?? null);
+    $date = readDate($input['date'] ?? null);
+    $marks = $input['marks'] ?? [];
+    if (!is_array($marks) || !$marks) errorResponse('No attendance to save');
+
+    $stmt = db()->prepare("SELECT student_id FROM enrollments WHERE class_id = ? AND status = 'active'");
+    $stmt->execute([$class['id']]);
+    $enrolled = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+
+    $clean = [];
+    foreach ($marks as $m) {
+        $sid = intParam($m['student_id'] ?? null);
+        $status = $m['status'] ?? '';
+        if (!$sid || !in_array($sid, $enrolled, true)) errorResponse('Every student must be enrolled in this class');
+        if (!in_array($status, STATUSES, true)) errorResponse('Status must be present, absent or excused');
+        $clean[$sid] = [$status, cleanText($m['notes'] ?? '') ?: null];
     }
-    
-    if (!in_array($status, ['present', 'absent', 'excused'])) {
-        errorResponse('Invalid status');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        // Verify enrollment
-        $stmt = $db->prepare("SELECT id FROM enrollments WHERE class_id = ? AND student_id = ? AND status = 'active'");
-        $stmt->execute([$classId, $studentId]);
-        if (!$stmt->fetch()) {
-            errorResponse('Student not enrolled in this class');
-        }
-        
-        // Insert or update attendance
-        $stmt = $db->prepare("
-            INSERT INTO attendance (class_id, student_id, date, status, marked_by)
-            VALUES (?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE 
-                status = VALUES(status),
-                marked_by = VALUES(marked_by),
-                updated_at = CURRENT_TIMESTAMP
-        ");
-        $stmt->execute([$classId, $studentId, $date, $status, $user['id']]);
-        
-        // Check if student should be dropped
-        checkStudentDropStatus($studentId, $classId);
-        
-        successResponse([
-            'class_id' => $classId,
-            'student_id' => $studentId,
-            'date' => $date,
-            'status' => $status
-        ], 'Attendance marked successfully');
-        
-    } catch (Exception $e) {
-        errorResponse('Failed to mark attendance: ' . $e->getMessage());
-    }
+
+    $db = db();
+    $db->beginTransaction();
+    foreach ($clean as $sid => [$status, $notes]) upsertMark($class['id'], $sid, $date, $status, $user['id'], $notes);
+    $db->commit();
+
+    successResponse(['class_id' => (int) $class['id'], 'date' => $date, 'saved' => count($clean)], 'Attendance saved');
 }
 
-/**
- * Mark attendance with face recognition
- */
-function markAttendanceWithFace() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
+function markOne() {
+    requireMethod('POST');
     $user = requireAuth(['teacher', 'admin']);
-    
-    $classId = $_POST['class_id'] ?? null;
-    $faceImage = $_POST['face_image'] ?? null;
-    $date = $_POST['date'] ?? date('Y-m-d');
-    
-    if (!$classId || !$faceImage) {
-        errorResponse('Class ID and face image are required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        // Get enrolled students with face data
-        $stmt = $db->prepare("
-            SELECT s.id, s.name, s.face_data
-            FROM students s
-            JOIN enrollments e ON s.id = e.student_id
-            WHERE e.class_id = ? AND e.status = 'active' AND s.face_registered = TRUE
-        ");
-        $stmt->execute([$classId]);
-        $enrolledStudents = $stmt->fetchAll();
-        
-        if (empty($enrolledStudents)) {
-            errorResponse('No students with registered faces in this class');
-        }
-        
-        // Perform face recognition
-        $recognition = recognizeFace($faceImage, $enrolledStudents);
-        
-        if (!$recognition['success']) {
-            errorResponse($recognition['message']);
-        }
-        
-        $studentId = $recognition['student_id'];
-        $confidence = $recognition['confidence'];
-        
-        // Mark attendance
-        $stmt = $db->prepare("
-            INSERT INTO attendance (class_id, student_id, date, status, confidence, marked_by)
-            VALUES (?, ?, ?, 'present', ?, ?)
-            ON DUPLICATE KEY UPDATE 
-                status = 'present',
-                confidence = VALUES(confidence),
-                marked_by = VALUES(marked_by),
-                updated_at = CURRENT_TIMESTAMP
-        ");
-        $stmt->execute([$classId, $studentId, $date, $confidence, $user['id']]);
-        
-        successResponse([
-            'student_id' => $studentId,
-            'student_name' => $recognition['student_name'],
-            'confidence' => $confidence,
-            'status' => 'present'
-        ], 'Attendance marked via face recognition');
-        
-    } catch (Exception $e) {
-        errorResponse('Failed to process face recognition: ' . $e->getMessage());
-    }
+    $input = jsonInput();
+    $class = requireClassAccess($user, $input['class_id'] ?? null);
+    $studentId = intParam($input['student_id'] ?? null);
+    $status = $input['status'] ?? '';
+    $date = readDate($input['date'] ?? null);
+
+    if (!$studentId || !isActivelyEnrolled($class['id'], $studentId)) errorResponse('That student is not enrolled in this class');
+    if (!in_array($status, STATUSES, true)) errorResponse('Status must be present, absent or excused');
+
+    upsertMark($class['id'], $studentId, $date, $status, $user['id'], cleanText($input['notes'] ?? '') ?: null);
+    successResponse([
+        'class_id' => (int) $class['id'], 'student_id' => $studentId, 'date' => $date, 'status' => $status,
+        'standing' => absenceStanding($class['id'], $studentId, $class['absence_limit']),
+    ], 'Attendance saved');
 }
 
-/**
- * Recognize face (simulation - replace with actual face recognition)
- */
-function recognizeFace($faceImage, $enrolledStudents) {
-    // Decode base64 image
-    $imageData = base64_decode(preg_replace('#^data:image/\w+;base64,#i', '', $faceImage));
-    
-    // Save temp image
-    $tempFile = UPLOAD_DIR . 'temp_face_' . time() . '.jpg';
-    file_put_contents($tempFile, $imageData);
-    
-    // In production, use actual face recognition library here
-    // For demo, randomly select a student
-    if (count($enrolledStudents) > 0) {
-        $matchedStudent = $enrolledStudents[array_rand($enrolledStudents)];
-        $confidence = 0.85 + (mt_rand() / mt_getrandmax()) * 0.14;
-        
-        // Clean up
-        if (file_exists($tempFile)) {
-            unlink($tempFile);
-        }
-        
-        return [
-            'success' => true,
-            'student_id' => $matchedStudent['id'],
-            'student_name' => $matchedStudent['name'],
-            'confidence' => $confidence
-        ];
-    }
-    
-    // Clean up
-    if (file_exists($tempFile)) {
-        unlink($tempFile);
-    }
-    
-    return [
-        'success' => false,
-        'message' => 'No face match found'
-    ];
-}
-
-/**
- * Bulk mark attendance
- */
-function bulkMarkAttendance() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
-    $user = requireAuth(['teacher', 'admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    
-    $classId = $input['class_id'] ?? null;
-    $date = $input['date'] ?? date('Y-m-d');
-    $attendanceData = $input['attendance'] ?? [];
-    
-    if (!$classId || empty($attendanceData)) {
-        errorResponse('Class ID and attendance data are required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        $db->beginTransaction();
-        
-        $stmt = $db->prepare("
-            INSERT INTO attendance (class_id, student_id, date, status, marked_by)
-            VALUES (?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE 
-                status = VALUES(status),
-                marked_by = VALUES(marked_by),
-                updated_at = CURRENT_TIMESTAMP
-        ");
-        
-        foreach ($attendanceData as $record) {
-            $studentId = $record['student_id'];
-            $status = $record['status'] ?? 'absent';
-            
-            $stmt->execute([$classId, $studentId, $date, $status, $user['id']]);
-        }
-        
-        $db->commit();
-        successResponse(['count' => count($attendanceData)], 'Bulk attendance marked successfully');
-        
-    } catch (Exception $e) {
-        $db->rollBack();
-        errorResponse('Failed to mark bulk attendance: ' . $e->getMessage());
-    }
-}
-
-/**
- * Get class attendance
- */
 function getClassAttendance() {
     $user = requireAuth(['teacher', 'admin']);
-    
-    $classId = $_GET['class_id'] ?? null;
-    $startDate = $_GET['start_date'] ?? null;
-    $endDate = $_GET['end_date'] ?? null;
-    
-    if (!$classId) {
-        errorResponse('Class ID is required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    $sql = "
-        SELECT 
-            a.date,
-            a.status,
-            a.confidence,
-            s.id as student_id,
-            s.student_id as student_number,
-            s.name as student_name,
-            u.name as marked_by_name
+    $class = requireClassAccess($user, $_GET['class_id'] ?? null);
+
+    $sql = '
+        SELECT a.id, a.date, a.status, a.notes, a.student_id, s.student_id AS student_number,
+               s.name AS student_name, u.name AS marked_by_name
         FROM attendance a
         JOIN students s ON a.student_id = s.id
         LEFT JOIN users u ON a.marked_by = u.id
         WHERE a.class_id = ?
-    ";
-    
-    $params = [$classId];
-    
-    if ($startDate) {
-        $sql .= " AND a.date >= ?";
-        $params[] = $startDate;
+    ';
+    $params = [$class['id']];
+    foreach (['start_date' => '>=', 'end_date' => '<='] as $k => $op) {
+        if (empty($_GET[$k])) continue;
+        if (!isValidDate($_GET[$k])) errorResponse("$k must be a date");
+        $sql .= " AND a.date $op ?";
+        $params[] = $_GET[$k];
     }
-    
-    if ($endDate) {
-        $sql .= " AND a.date <= ?";
-        $params[] = $endDate;
+    if (!empty($_GET['date'])) {
+        if (!isValidDate($_GET['date'])) errorResponse('date must be a date');
+        $sql .= ' AND a.date = ?';
+        $params[] = $_GET['date'];
     }
-    
-    $sql .= " ORDER BY a.date DESC, s.name ASC";
-    
-    try {
-        $stmt = $db->prepare($sql);
-        $stmt->execute($params);
-        $records = $stmt->fetchAll();
-        
-        successResponse($records);
-    } catch (Exception $e) {
-        errorResponse('Failed to get attendance: ' . $e->getMessage());
-    }
+    $sql .= ' ORDER BY a.date DESC, s.name ASC';
+
+    $stmt = db()->prepare($sql);
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll();
+    foreach ($rows as &$r) { $r['id'] = (int) $r['id']; $r['student_id'] = (int) $r['student_id']; }
+    successResponse($rows);
 }
 
-/**
- * Get student attendance
- */
 function getStudentAttendance() {
     $user = requireAuth();
-    
-    $studentId = $_GET['student_id'] ?? null;
-    $classId = $_GET['class_id'] ?? null;
-    
-    // Students can only view their own attendance
+    $studentId = intParam($_GET['student_id'] ?? null);
+    $classId = intParam($_GET['class_id'] ?? null);
+
     if ($user['role'] === 'student') {
-        $db = Database::getInstance()->getConnection();
-        $stmt = $db->prepare("SELECT id FROM students WHERE user_id = ?");
-        $stmt->execute([$user['id']]);
-        $student = $stmt->fetch();
-        if (!$student || ($studentId && $student['id'] != $studentId)) {
-            errorResponse('Unauthorized', 403);
-        }
-        $studentId = $student['id'];
+        $own = (int) studentIdFor($user);
+        if ($studentId && $studentId !== $own) errorResponse('You can only see your own attendance', 403);
+        $studentId = $own;
     }
-    
-    if (!$studentId) {
-        errorResponse('Student ID is required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    $sql = "
-        SELECT 
-            a.date,
-            a.status,
-            a.confidence,
-            c.id as class_id,
-            c.name as class_name,
-            c.code as class_code,
-            t.name as teacher_name
+    if (!$studentId) errorResponse('Student ID is required');
+
+    $sql = '
+        SELECT a.id, a.date, a.status, a.notes, c.id AS class_id, c.name AS class_name, c.code AS class_code,
+               t.name AS teacher_name
         FROM attendance a
         JOIN classes c ON a.class_id = c.id
         JOIN teachers t ON c.teacher_id = t.id
         WHERE a.student_id = ?
-    ";
-    
+    ';
     $params = [$studentId];
-    
+    if ($user['role'] === 'teacher') {   // only the teacher's own classes
+        $sql .= ' AND c.teacher_id = ?';
+        $params[] = teacherIdFor($user) ?: 0;
+    }
     if ($classId) {
-        $sql .= " AND a.class_id = ?";
+        $sql .= ' AND c.id = ?';
         $params[] = $classId;
     }
-    
-    $sql .= " ORDER BY a.date DESC";
-    
-    try {
-        $stmt = $db->prepare($sql);
-        $stmt->execute($params);
-        $records = $stmt->fetchAll();
-        
-        successResponse($records);
-    } catch (Exception $e) {
-        errorResponse('Failed to get attendance: ' . $e->getMessage());
-    }
+    $sql .= ' ORDER BY a.date DESC, c.name';
+
+    $stmt = db()->prepare($sql);
+    $stmt->execute($params);
+    $rows = $stmt->fetchAll();
+    foreach ($rows as &$r) { $r['id'] = (int) $r['id']; $r['class_id'] = (int) $r['class_id']; }
+    successResponse($rows);
 }
 
-/**
- * Excuse an absence
- */
-function excuseAbsence() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
+function excuse() {
+    requireMethod('POST');
     $user = requireAuth(['teacher', 'admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    
-    $attendanceId = $input['attendance_id'] ?? null;
-    $notes = sanitizeInput($input['notes'] ?? '');
-    
-    if (!$attendanceId) {
-        errorResponse('Attendance ID is required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        $stmt = $db->prepare("UPDATE attendance SET status = 'excused', notes = ? WHERE id = ?");
-        $stmt->execute([$notes, $attendanceId]);
-        
-        successResponse(null, 'Absence excused successfully');
-    } catch (Exception $e) {
-        errorResponse('Failed to excuse absence: ' . $e->getMessage());
-    }
+    $input = jsonInput();
+    $id = intParam($input['attendance_id'] ?? null);
+    if (!$id) errorResponse('Attendance ID is required');
+
+    $stmt = db()->prepare('SELECT class_id FROM attendance WHERE id = ?');
+    $stmt->execute([$id]);
+    $classId = $stmt->fetchColumn();
+    if (!$classId) errorResponse('Attendance record not found', 404);
+    requireClassAccess($user, $classId);
+
+    $notes = cleanText($input['notes'] ?? '') ?: 'Excused by ' . $user['name'];
+    db()->prepare("UPDATE attendance SET status = 'excused', notes = ?, marked_by = ? WHERE id = ?")
+        ->execute([$notes, $user['id'], $id]);
+    successResponse(null, 'Absence excused');
 }
 
-/**
- * Cancel lecture (excuse all absences for a date)
- */
-function cancelLecture() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
+function cancelSession() {
+    requireMethod('POST');
     $user = requireAuth(['teacher', 'admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    
-    $classId = $input['class_id'] ?? null;
-    $date = $input['date'] ?? date('Y-m-d');
-    
-    if (!$classId) {
-        errorResponse('Class ID is required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        $stmt = $db->prepare("
-            UPDATE attendance 
-            SET status = 'excused', notes = 'Lecture cancelled' 
-            WHERE class_id = ? AND date = ? AND status = 'absent'
-        ");
-        $stmt->execute([$classId, $date]);
-        
-        $affectedRows = $stmt->rowCount();
-        
-        successResponse(['excused_count' => $affectedRows], 'Lecture cancelled, absences excused');
-    } catch (Exception $e) {
-        errorResponse('Failed to cancel lecture: ' . $e->getMessage());
-    }
+    $input = jsonInput();
+    $class = requireClassAccess($user, $input['class_id'] ?? null);
+    $date = readDate($input['date'] ?? null);
+
+    $stmt = db()->prepare("UPDATE attendance SET status = 'excused', notes = 'Lecture cancelled', marked_by = ?
+                           WHERE class_id = ? AND date = ? AND status = 'absent'");
+    $stmt->execute([$user['id'], $class['id'], $date]);
+    successResponse(['excused' => $stmt->rowCount()], 'Lecture cancelled; absences that day are excused');
 }
 
-/**
- * Generate attendance report (CSV)
- */
-function generateReport() {
+function report() {
     $user = requireAuth(['teacher', 'admin']);
-    
-    $classId = $_GET['class_id'] ?? null;
+    $class = requireClassAccess($user, $_GET['class_id'] ?? null);
     $month = $_GET['month'] ?? date('Y-m');
-    
-    if (!$classId) {
-        errorResponse('Class ID is required');
+    if (!preg_match('/^\d{4}-\d{2}$/', $month) || !isValidDate("$month-01")) errorResponse('Month must look like 2026-11');
+    $start = "$month-01";
+    $end = date('Y-m-t', strtotime($start));
+
+    $stmt = db()->prepare("
+        SELECT s.student_id, s.name,
+               SUM(a.status = 'present') AS present, SUM(a.status = 'absent') AS absent, SUM(a.status = 'excused') AS excused
+        FROM enrollments e
+        JOIN students s ON s.id = e.student_id
+        LEFT JOIN attendance a ON a.student_id = s.id AND a.class_id = e.class_id AND a.date BETWEEN ? AND ?
+        WHERE e.class_id = ?
+        GROUP BY s.id ORDER BY s.name
+    ");
+    $stmt->execute([$start, $end, $class['id']]);
+
+    header('Content-Type: text/csv; charset=utf-8');
+    header('Content-Disposition: attachment; filename="attendance_' . preg_replace('/[^A-Za-z0-9_-]/', '', $class['code']) . "_$month.csv\"");
+    $out = fopen('php://output', 'w');
+    fputcsv($out, ['Student number', 'Name', 'Present', 'Absent', 'Excused', 'Absence %']);
+    foreach ($stmt->fetchAll() as $r) {
+        $counted = (int) $r['present'] + (int) $r['absent'];
+        fputcsv($out, [csvSafe($r['student_id']), csvSafe($r['name']), (int) $r['present'], (int) $r['absent'], (int) $r['excused'],
+                       $counted ? round($r['absent'] / $counted * 100, 1) : 0]);
     }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        // Get class info
-        $stmt = $db->prepare("
-            SELECT c.*, t.name as teacher_name
-            FROM classes c
-            JOIN teachers t ON c.teacher_id = t.id
-            WHERE c.id = ?
-        ");
-        $stmt->execute([$classId]);
-        $class = $stmt->fetch();
-        
-        if (!$class) {
-            errorResponse('Class not found', 404);
-        }
-        
-        // Get attendance summary for the month
-        $startDate = $month . '-01';
-        $endDate = date('Y-m-t', strtotime($startDate));
-        
-        $stmt = $db->prepare("
-            SELECT 
-                s.student_id,
-                s.name,
-                COUNT(CASE WHEN a.status = 'present' THEN 1 END) as present,
-                COUNT(CASE WHEN a.status = 'absent' THEN 1 END) as absent,
-                COUNT(CASE WHEN a.status = 'excused' THEN 1 END) as excused,
-                COUNT(a.id) as total,
-                ROUND((COUNT(CASE WHEN a.status = 'absent' THEN 1 END) / NULLIF(COUNT(a.id), 0)) * 100, 2) as absence_percentage
-            FROM students s
-            JOIN enrollments e ON s.id = e.student_id
-            LEFT JOIN attendance a ON s.id = a.student_id AND a.class_id = ? AND a.date BETWEEN ? AND ?
-            WHERE e.class_id = ?
-            GROUP BY s.id
-            ORDER BY s.name
-        ");
-        $stmt->execute([$classId, $startDate, $endDate, $classId]);
-        $report = $stmt->fetchAll();
-        
-        // Export as CSV
-        header('Content-Type: text/csv');
-        header('Content-Disposition: attachment; filename="attendance_report_' . $class['code'] . '_' . $month . '.csv"');
-        
-        $output = fopen('php://output', 'w');
-        fputcsv($output, ['Attendance Report - ' . $class['name']]);
-        fputcsv($output, ['Teacher: ' . $class['teacher_name']]);
-        fputcsv($output, ['Period: ' . $month]);
-        fputcsv($output, []);
-        fputcsv($output, ['Student ID', 'Name', 'Present', 'Absent', 'Excused', 'Total', 'Absence %']);
-        
-        foreach ($report as $row) {
-            fputcsv($output, [
-                $row['student_id'],
-                $row['name'],
-                $row['present'],
-                $row['absent'],
-                $row['excused'],
-                $row['total'],
-                $row['absence_percentage'] . '%'
-            ]);
-        }
-        
-        fclose($output);
-        exit;
-        
-    } catch (Exception $e) {
-        errorResponse('Failed to generate report: ' . $e->getMessage());
-    }
+    fclose($out);
+    exit;
 }
 
-/**
- * Check if student should be dropped
- */
-function checkStudentDropStatus($studentId, $classId) {
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        // Get current stats
-        $stmt = $db->prepare("
-            SELECT 
-                COUNT(CASE WHEN status = 'absent' THEN 1 END) as absent_count,
-                COUNT(id) as total_count
-            FROM attendance
-            WHERE student_id = ? AND class_id = ?
-        ");
-        $stmt->execute([$studentId, $classId]);
-        $stats = $stmt->fetch();
-        
-        if ($stats['total_count'] == 0) return;
-        
-        $absencePercentage = ($stats['absent_count'] / $stats['total_count']) * 100;
-        
-        // Get class absence limit
-        $stmt = $db->prepare("SELECT absence_limit FROM classes WHERE id = ?");
-        $stmt->execute([$classId]);
-        $class = $stmt->fetch();
-        
-        if (!$class) return;
-        
-        // Check if should drop
-        if ($absencePercentage >= $class['absence_limit']) {
-            $stmt = $db->prepare("
-                UPDATE enrollments 
-                SET status = 'dropped', 
-                    drop_reason = ?,
-                    dropped_at = NOW()
-                WHERE student_id = ? AND class_id = ? AND status = 'active'
-            ");
-            $stmt->execute([
-                "Exceeded absence limit: {$absencePercentage}%",
-                $studentId,
-                $classId
-            ]);
-        }
-    } catch (Exception $e) {
-        // Log error but don't fail the request
-        error_log("Failed to check drop status: " . $e->getMessage());
+/** Numbers for the admin dashboard, plus every student at risk or over a class's limit. */
+function overview() {
+    requireAuth(['admin']);
+    $db = db();
+    $counts = $db->query("
+        SELECT (SELECT COUNT(*) FROM students) AS students,
+               (SELECT COUNT(*) FROM teachers) AS teachers,
+               (SELECT COUNT(*) FROM classes WHERE status = 'active') AS classes,
+               (SELECT COUNT(*) FROM attendance) AS records
+    ")->fetch();
+
+    $rate = $db->query("
+        SELECT SUM(status = 'present') AS present, SUM(status = 'absent') AS absent
+        FROM attendance WHERE date >= CURDATE() - INTERVAL 30 DAY
+    ")->fetch();
+    $counted = (int) $rate['present'] + (int) $rate['absent'];
+
+    $rows = $db->query("
+        SELECT s.id AS student_id, s.name AS student_name, s.student_id AS student_number,
+               c.id AS class_id, c.name AS class_name, c.absence_limit,
+               (SELECT COUNT(DISTINCT a2.date) FROM attendance a2 WHERE a2.class_id = c.id) AS class_sessions,
+               SUM(a.status = 'present') AS present, SUM(a.status = 'absent') AS absent, SUM(a.status = 'excused') AS excused
+        FROM enrollments e
+        JOIN students s ON s.id = e.student_id
+        JOIN classes c ON c.id = e.class_id
+        LEFT JOIN attendance a ON a.student_id = s.id AND a.class_id = c.id
+        WHERE e.status = 'active' AND c.status = 'active'
+        GROUP BY e.id, s.id, c.id
+    ")->fetchAll();
+
+    $atRisk = [];
+    foreach ($rows as $r) {
+        $st = standingFrom((int) $r['present'], (int) $r['absent'], (int) $r['excused'], (int) $r['class_sessions'], (int) $r['absence_limit']);
+        if ($st['standing'] === 'ok') continue;
+        $atRisk[] = [
+            'student_id' => (int) $r['student_id'], 'student_name' => $r['student_name'], 'student_number' => $r['student_number'],
+            'class_id' => (int) $r['class_id'], 'class_name' => $r['class_name'], 'standing' => $st,
+        ];
     }
+    usort($atRisk, function ($a, $b) { return $b['standing']['absence_rate'] <=> $a['standing']['absence_rate']; });
+
+    successResponse([
+        'students' => (int) $counts['students'], 'teachers' => (int) $counts['teachers'],
+        'classes' => (int) $counts['classes'], 'records' => (int) $counts['records'],
+        'attendance_rate_30d' => $counted ? round($rate['present'] / $counted * 100, 1) : null,
+        'at_risk' => $atRisk,
+    ]);
 }
-?>

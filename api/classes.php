@@ -1,444 +1,224 @@
 <?php
 // Copyright (c) 2026 Janat Yasser. All rights reserved.
 /**
- * F.A.R.C.E. Classes API
- * Handles class and enrollment management
+ * Attendly classes API
+ *   GET list, GET get, POST create, POST update, POST delete (admin),
+ *   POST enroll, POST unenroll
+ * Teachers can only see and change the classes they teach.
  */
 
-require_once '../config.php';
+require_once __DIR__ . '/../config.php';
 
-$action = $_GET['action'] ?? '';
-
-switch ($action) {
-    case 'list':
-        listClasses();
-        break;
-        
-    case 'get':
-        getClass();
-        break;
-        
-    case 'create':
-        createClass();
-        break;
-        
-    case 'update':
-        updateClass();
-        break;
-        
-    case 'delete':
-        deleteClass();
-        break;
-        
-    case 'enroll':
-        enrollStudent();
-        break;
-        
-    case 'unenroll':
-        unenrollStudent();
-        break;
-        
-    case 'get_enrollments':
-        getEnrollments();
-        break;
-        
-    default:
-        errorResponse('Invalid action');
+switch ($_GET['action'] ?? '') {
+    case 'list':     listClasses(); break;
+    case 'get':      getClass(); break;
+    case 'create':   createClass(); break;
+    case 'update':   updateClass(); break;
+    case 'delete':   deleteClass(); break;
+    case 'enroll':   enrollStudent(); break;
+    case 'unenroll': unenrollStudent(); break;
+    default:         errorResponse('Invalid action');
 }
 
-/**
- * List all classes
- */
 function listClasses() {
     $user = requireAuth();
-    
-    $db = Database::getInstance()->getConnection();
-    
     $sql = "
-        SELECT c.*, t.name as teacher_name, t.department,
-               (SELECT COUNT(*) FROM enrollments WHERE class_id = c.id AND status = 'active') as student_count
+        SELECT c.*, t.name AS teacher_name, t.department,
+               (SELECT COUNT(*) FROM enrollments e WHERE e.class_id = c.id AND e.status = 'active') AS student_count,
+               (SELECT COUNT(DISTINCT a.date) FROM attendance a WHERE a.class_id = c.id) AS session_count
         FROM classes c
         JOIN teachers t ON c.teacher_id = t.id
     ";
-    
     $params = [];
-    
-    // Teachers only see their own classes
     if ($user['role'] === 'teacher') {
-        $stmt = $db->prepare("SELECT id FROM teachers WHERE user_id = ?");
-        $stmt->execute([$user['id']]);
-        $teacher = $stmt->fetch();
-        
-        if ($teacher) {
-            $sql .= " WHERE c.teacher_id = ?";
-            $params[] = $teacher['id'];
-        }
+        $sql .= ' WHERE c.teacher_id = ?';
+        $params[] = teacherIdFor($user) ?: 0;
+    } elseif ($user['role'] === 'student') {
+        $sql .= " WHERE c.id IN (SELECT class_id FROM enrollments WHERE student_id = ? AND status = 'active')";
+        $params[] = studentIdFor($user) ?: 0;
     }
-    
-    // Students only see enrolled classes
-    if ($user['role'] === 'student') {
-        $stmt = $db->prepare("SELECT id FROM students WHERE user_id = ?");
-        $stmt->execute([$user['id']]);
-        $student = $stmt->fetch();
-        
-        if ($student) {
-            $sql .= " WHERE c.id IN (SELECT class_id FROM enrollments WHERE student_id = ? AND status = 'active')";
-            $params[] = $student['id'];
-        }
-    }
-    
-    $sql .= " ORDER BY c.name ASC";
-    
-    $stmt = $db->prepare($sql);
+    $sql .= ' ORDER BY c.name ASC';
+
+    $stmt = db()->prepare($sql);
     $stmt->execute($params);
-    $classes = $stmt->fetchAll();
-    
-    successResponse($classes);
+    successResponse(array_map('castClass', $stmt->fetchAll()));
 }
 
-/**
- * Get single class
- */
+function castClass($c) {
+    foreach (['id', 'teacher_id', 'absence_limit', 'student_count', 'session_count'] as $k) {
+        if (isset($c[$k])) $c[$k] = (int) $c[$k];
+    }
+    return $c;
+}
+
 function getClass() {
     $user = requireAuth();
-    $classId = $_GET['id'] ?? null;
-    
-    if (!$classId) {
-        errorResponse('Class ID is required');
+    $classId = intParam($_GET['id'] ?? null);
+    if (!$classId) errorResponse('Class ID is required');
+
+    if ($user['role'] === 'student') {
+        if (!isActivelyEnrolled($classId, studentIdFor($user))) errorResponse('You are not enrolled in this class', 403);
+    } else {
+        requireClassAccess($user, $classId);
     }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    $stmt = $db->prepare("
-        SELECT c.*, t.name as teacher_name, t.email as teacher_email, t.department
-        FROM classes c
-        JOIN teachers t ON c.teacher_id = t.id
+
+    $stmt = db()->prepare('
+        SELECT c.*, t.name AS teacher_name, t.email AS teacher_email, t.department
+        FROM classes c JOIN teachers t ON c.teacher_id = t.id
         WHERE c.id = ?
-    ");
+    ');
     $stmt->execute([$classId]);
-    $class = $stmt->fetch();
-    
-    if (!$class) {
-        errorResponse('Class not found', 404);
-    }
-    
-    // Get enrollments
-    $stmt = $db->prepare("
-        SELECT s.id, s.student_id, s.name, s.email, e.status as enrollment_status,
-               e.enrollment_date, e.drop_reason, e.dropped_at
-        FROM students s
-        JOIN enrollments e ON s.id = e.student_id
+    $class = castClass($stmt->fetch());
+
+    // Students see the class, not their classmates
+    if ($user['role'] === 'student') successResponse($class);
+
+    $sessions = db()->prepare('SELECT COUNT(DISTINCT date) FROM attendance WHERE class_id = ?');
+    $sessions->execute([$classId]);
+    $sessionCount = (int) $sessions->fetchColumn();
+    $class['session_count'] = $sessionCount;
+
+    $stmt = db()->prepare("
+        SELECT s.id, s.student_id AS student_number, s.name, s.email, s.user_id,
+               e.status AS enrollment_status, e.enrollment_date, e.drop_reason, e.dropped_at,
+               SUM(a.status = 'present') AS present,
+               SUM(a.status = 'absent')  AS absent,
+               SUM(a.status = 'excused') AS excused
+        FROM enrollments e
+        JOIN students s ON s.id = e.student_id
+        LEFT JOIN attendance a ON a.student_id = s.id AND a.class_id = e.class_id
         WHERE e.class_id = ?
-        ORDER BY s.name ASC
+        GROUP BY s.id, e.id
+        ORDER BY e.status = 'dropped', s.name ASC
     ");
     $stmt->execute([$classId]);
-    $class['students'] = $stmt->fetchAll();
-    
+    $class['students'] = array_map(function ($s) use ($class, $sessionCount) {
+        $s['id'] = (int) $s['id'];
+        $s['user_id'] = (int) $s['user_id'];
+        return $s + ['standing' => standingFrom((int) $s['present'], (int) $s['absent'], (int) $s['excused'],
+                                                $sessionCount, $class['absence_limit'])];
+    }, $stmt->fetchAll());
+
     successResponse($class);
 }
 
-/**
- * Create new class
- */
+function readClassFields($input, $partial) {
+    $fields = [];
+    if (!$partial || array_key_exists('name', $input)) {
+        $fields['name'] = cleanText($input['name'] ?? '', 160);
+        if ($fields['name'] === '') errorResponse('Class name is required');
+    }
+    if (array_key_exists('schedule', $input)) $fields['schedule'] = cleanText($input['schedule'], 160);
+    foreach (['start_date', 'end_date'] as $k) {
+        if (!array_key_exists($k, $input)) continue;
+        $v = $input[$k] === '' ? null : $input[$k];
+        if ($v !== null && !isValidDate($v)) errorResponse("$k must be a date like 2026-09-01");
+        $fields[$k] = $v;
+    }
+    if (!$partial || array_key_exists('absence_limit', $input)) {
+        $limit = filter_var($input['absence_limit'] ?? 25, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 100]]);
+        if ($limit === false) errorResponse('Absence limit must be a whole number from 1 to 100');
+        $fields['absence_limit'] = $limit;
+    }
+    if (array_key_exists('status', $input)) {
+        if (!in_array($input['status'], ['active', 'archived'], true)) errorResponse('Invalid status');
+        $fields['status'] = $input['status'];
+    }
+    return $fields;
+}
+
 function createClass() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
+    requireMethod('POST');
     $user = requireAuth(['teacher', 'admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    
-    $name = sanitizeInput($input['name'] ?? '');
-    $code = sanitizeInput($input['code'] ?? '');
-    $schedule = sanitizeInput($input['schedule'] ?? '');
-    $startDate = $input['start_date'] ?? null;
-    $endDate = $input['end_date'] ?? null;
-    $absenceLimit = $input['absence_limit'] ?? 25;
-    
-    if (empty($name)) {
-        errorResponse('Class name is required');
+    $input = jsonInput();
+    $fields = readClassFields($input, false);
+
+    $teacherId = $user['role'] === 'teacher' ? teacherIdFor($user) : intParam($input['teacher_id'] ?? null);
+    if (!$teacherId) errorResponse('Choose a teacher for this class');
+    $stmt = db()->prepare('SELECT 1 FROM teachers WHERE id = ?');
+    $stmt->execute([$teacherId]);
+    if (!$stmt->fetchColumn()) errorResponse('That teacher does not exist');
+
+    $code = strtoupper(cleanText($input['code'] ?? '', 40));
+    if ($code === '') {
+        $code = strtoupper(preg_replace('/[^A-Za-z]/', '', $fields['name'])) ?: 'CLS';
+        $code = substr($code, 0, 4) . '-' . strtoupper(bin2hex(random_bytes(2)));
     }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    // Get teacher ID
-    $teacherId = $input['teacher_id'] ?? null;
-    
-    if ($user['role'] === 'teacher') {
-        $stmt = $db->prepare("SELECT id FROM teachers WHERE user_id = ?");
-        $stmt->execute([$user['id']]);
-        $teacher = $stmt->fetch();
-        $teacherId = $teacher['id'];
-    }
-    
-    if (!$teacherId) {
-        errorResponse('Teacher ID is required');
-    }
-    
-    // Generate code if not provided
-    if (empty($code)) {
-        $code = strtoupper(substr($name, 0, 3)) . '_' . time();
-    }
-    
-    try {
-        // Check if code exists
-        $stmt = $db->prepare("SELECT id FROM classes WHERE code = ?");
-        $stmt->execute([$code]);
-        if ($stmt->fetch()) {
-            errorResponse('Class code already exists');
-        }
-        
-        // Create class
-        $stmt = $db->prepare("
-            INSERT INTO classes (teacher_id, name, code, schedule, start_date, end_date, absence_limit)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        ");
-        $stmt->execute([$teacherId, $name, $code, $schedule, $startDate, $endDate, $absenceLimit]);
-        
-        $classId = $db->lastInsertId();
-        
-        successResponse([
-            'id' => $classId,
-            'name' => $name,
-            'code' => $code
-        ], 'Class created successfully');
-        
-    } catch (Exception $e) {
-        errorResponse('Failed to create class: ' . $e->getMessage());
-    }
+    $stmt = db()->prepare('SELECT 1 FROM classes WHERE code = ?');
+    $stmt->execute([$code]);
+    if ($stmt->fetchColumn()) errorResponse('That class code is already in use');
+
+    $fields['teacher_id'] = $teacherId;
+    $fields['code'] = $code;
+    $cols = array_keys($fields);
+    db()->prepare('INSERT INTO classes (' . implode(', ', $cols) . ') VALUES (' . rtrim(str_repeat('?, ', count($cols)), ', ') . ')')
+        ->execute(array_values($fields));
+
+    successResponse(['id' => (int) db()->lastInsertId(), 'name' => $fields['name'], 'code' => $code], 'Class created');
 }
 
-/**
- * Update class
- */
 function updateClass() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'PUT') {
-        errorResponse('Method not allowed', 405);
-    }
-    
+    requireMethod('POST');
     $user = requireAuth(['teacher', 'admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    $classId = $input['id'] ?? null;
-    
-    if (!$classId) {
-        errorResponse('Class ID is required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    // Verify permission
-    if ($user['role'] === 'teacher') {
-        $stmt = $db->prepare("
-            SELECT c.id FROM classes c
-            JOIN teachers t ON c.teacher_id = t.id
-            WHERE c.id = ? AND t.user_id = ?
-        ");
-        $stmt->execute([$classId, $user['id']]);
-        if (!$stmt->fetch()) {
-            errorResponse('Unauthorized', 403);
-        }
-    }
-    
-    $updates = [];
-    $params = [];
-    
-    if (isset($input['name'])) {
-        $updates[] = "name = ?";
-        $params[] = sanitizeInput($input['name']);
-    }
-    if (isset($input['schedule'])) {
-        $updates[] = "schedule = ?";
-        $params[] = sanitizeInput($input['schedule']);
-    }
-    if (isset($input['start_date'])) {
-        $updates[] = "start_date = ?";
-        $params[] = $input['start_date'];
-    }
-    if (isset($input['end_date'])) {
-        $updates[] = "end_date = ?";
-        $params[] = $input['end_date'];
-    }
-    if (isset($input['absence_limit'])) {
-        $updates[] = "absence_limit = ?";
-        $params[] = $input['absence_limit'];
-    }
-    if (isset($input['status'])) {
-        $updates[] = "status = ?";
-        $params[] = sanitizeInput($input['status']);
-    }
-    
-    if (empty($updates)) {
-        errorResponse('No fields to update');
-    }
-    
-    $params[] = $classId;
-    $sql = "UPDATE classes SET " . implode(', ', $updates) . " WHERE id = ?";
-    
-    try {
-        $stmt = $db->prepare($sql);
-        $stmt->execute($params);
-        successResponse(['id' => $classId], 'Class updated successfully');
-    } catch (Exception $e) {
-        errorResponse('Failed to update class: ' . $e->getMessage());
-    }
+    $input = jsonInput();
+    $class = requireClassAccess($user, $input['id'] ?? null);
+    $fields = readClassFields($input, true);
+    if (!$fields) errorResponse('Nothing to update');
+
+    $set = implode(', ', array_map(function ($k) { return "$k = ?"; }, array_keys($fields)));
+    db()->prepare("UPDATE classes SET $set WHERE id = ?")->execute([...array_values($fields), $class['id']]);
+    successResponse(['id' => (int) $class['id']], 'Class updated');
 }
 
-/**
- * Delete class
- */
 function deleteClass() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'DELETE') {
-        errorResponse('Method not allowed', 405);
-    }
-    
-    $user = requireAuth(['admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    $classId = $input['id'] ?? $_GET['id'] ?? null;
-    
-    if (!$classId) {
-        errorResponse('Class ID is required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        $stmt = $db->prepare("DELETE FROM classes WHERE id = ?");
-        $stmt->execute([$classId]);
-        successResponse(null, 'Class deleted successfully');
-    } catch (Exception $e) {
-        errorResponse('Failed to delete class: ' . $e->getMessage());
-    }
+    requireMethod('POST');
+    requireAuth(['admin']);
+    $classId = intParam(jsonInput()['id'] ?? null);
+    if (!$classId) errorResponse('Class ID is required');
+    $stmt = db()->prepare('DELETE FROM classes WHERE id = ?');
+    $stmt->execute([$classId]);
+    if (!$stmt->rowCount()) errorResponse('Class not found', 404);
+    successResponse(null, 'Class deleted');
 }
 
-/**
- * Enroll student in class
- */
 function enrollStudent() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
+    requireMethod('POST');
     $user = requireAuth(['teacher', 'admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    
-    $classId = $input['class_id'] ?? null;
-    $studentId = $input['student_id'] ?? null;
-    
-    if (!$classId || !$studentId) {
-        errorResponse('Class ID and Student ID are required');
+    $input = jsonInput();
+    $class = requireClassAccess($user, $input['class_id'] ?? null);
+    $studentId = intParam($input['student_id'] ?? null);
+    if (!$studentId) errorResponse('Student ID is required');
+
+    $stmt = db()->prepare('SELECT 1 FROM students WHERE id = ?');
+    $stmt->execute([$studentId]);
+    if (!$stmt->fetchColumn()) errorResponse('Student not found', 404);
+
+    $stmt = db()->prepare('SELECT id, status FROM enrollments WHERE class_id = ? AND student_id = ?');
+    $stmt->execute([$class['id'], $studentId]);
+    $existing = $stmt->fetch();
+
+    if ($existing && $existing['status'] === 'active') errorResponse('Student is already enrolled');
+    if ($existing) {
+        db()->prepare("UPDATE enrollments SET status = 'active', enrollment_date = NOW(), drop_reason = NULL, dropped_at = NULL WHERE id = ?")
+            ->execute([$existing['id']]);
+        successResponse(null, 'Student re-enrolled');
     }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        // Check if already enrolled
-        $stmt = $db->prepare("SELECT id, status FROM enrollments WHERE class_id = ? AND student_id = ?");
-        $stmt->execute([$classId, $studentId]);
-        $existing = $stmt->fetch();
-        
-        if ($existing) {
-            if ($existing['status'] === 'active') {
-                errorResponse('Student already enrolled');
-            } else {
-                // Re-activate enrollment
-                $stmt = $db->prepare("UPDATE enrollments SET status = 'active', enrollment_date = NOW() WHERE id = ?");
-                $stmt->execute([$existing['id']]);
-                successResponse(null, 'Student re-enrolled successfully');
-                return;
-            }
-        }
-        
-        // Create enrollment
-        $stmt = $db->prepare("INSERT INTO enrollments (class_id, student_id) VALUES (?, ?)");
-        $stmt->execute([$classId, $studentId]);
-        
-        successResponse([
-            'class_id' => $classId,
-            'student_id' => $studentId
-        ], 'Student enrolled successfully');
-        
-    } catch (Exception $e) {
-        errorResponse('Failed to enroll student: ' . $e->getMessage());
-    }
+    db()->prepare('INSERT INTO enrollments (class_id, student_id) VALUES (?, ?)')->execute([$class['id'], $studentId]);
+    successResponse(['class_id' => (int) $class['id'], 'student_id' => $studentId], 'Student enrolled');
 }
 
-/**
- * Unenroll student from class
- */
 function unenrollStudent() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
+    requireMethod('POST');
     $user = requireAuth(['teacher', 'admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    
-    $classId = $input['class_id'] ?? null;
-    $studentId = $input['student_id'] ?? null;
-    $reason = sanitizeInput($input['reason'] ?? 'Manual unenrollment');
-    
-    if (!$classId || !$studentId) {
-        errorResponse('Class ID and Student ID are required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        $stmt = $db->prepare("
-            UPDATE enrollments 
-            SET status = 'dropped', drop_reason = ?, dropped_at = NOW()
-            WHERE class_id = ? AND student_id = ? AND status = 'active'
-        ");
-        $stmt->execute([$reason, $classId, $studentId]);
-        
-        successResponse(null, 'Student unenrolled successfully');
-    } catch (Exception $e) {
-        errorResponse('Failed to unenroll student: ' . $e->getMessage());
-    }
-}
+    $input = jsonInput();
+    $class = requireClassAccess($user, $input['class_id'] ?? null);
+    $studentId = intParam($input['student_id'] ?? null);
+    if (!$studentId) errorResponse('Student ID is required');
+    $reason = cleanText($input['reason'] ?? '') ?: 'Removed by ' . $user['name'];
 
-/**
- * Get enrollments
- */
-function getEnrollments() {
-    $user = requireAuth();
-    
-    $classId = $_GET['class_id'] ?? null;
-    $studentId = $_GET['student_id'] ?? null;
-    
-    if (!$classId && !$studentId) {
-        errorResponse('Either class_id or student_id is required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    if ($classId) {
-        $stmt = $db->prepare("
-            SELECT e.*, s.student_id as student_number, s.name as student_name, s.email as student_email
-            FROM enrollments e
-            JOIN students s ON e.student_id = s.id
-            WHERE e.class_id = ?
-            ORDER BY s.name ASC
-        ");
-        $stmt->execute([$classId]);
-    } else {
-        $stmt = $db->prepare("
-            SELECT e.*, c.name as class_name, c.code as class_code, t.name as teacher_name
-            FROM enrollments e
-            JOIN classes c ON e.class_id = c.id
-            JOIN teachers t ON c.teacher_id = t.id
-            WHERE e.student_id = ?
-            ORDER BY c.name ASC
-        ");
-        $stmt->execute([$studentId]);
-    }
-    
-    $enrollments = $stmt->fetchAll();
-    successResponse($enrollments);
+    $stmt = db()->prepare("UPDATE enrollments SET status = 'dropped', drop_reason = ?, dropped_at = NOW()
+                           WHERE class_id = ? AND student_id = ? AND status = 'active'");
+    $stmt->execute([$reason, $class['id'], $studentId]);
+    if (!$stmt->rowCount()) errorResponse('Student is not enrolled in this class', 404);
+    successResponse(null, 'Student removed from class');
 }
-?>

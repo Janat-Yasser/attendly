@@ -1,420 +1,215 @@
 <?php
 // Copyright (c) 2026 Janat Yasser. All rights reserved.
 /**
- * F.A.R.C.E. Students API
- * Handles student management operations
+ * Attendly students API
+ *   GET list, GET get, POST update (admin), POST delete (admin),
+ *   POST import_csv (admin), GET export_csv (admin)
+ * New students are created with auth.php?action=register.
  */
 
-require_once '../config.php';
+require_once __DIR__ . '/../config.php';
 
-$action = $_GET['action'] ?? '';
-
-switch ($action) {
-    case 'list':
-        listStudents();
-        break;
-        
-    case 'get':
-        getStudent();
-        break;
-        
-    case 'create':
-        createStudent();
-        break;
-        
-    case 'update':
-        updateStudent();
-        break;
-        
-    case 'delete':
-        deleteStudent();
-        break;
-        
-    case 'register_face':
-        registerFace();
-        break;
-        
-    case 'import_csv':
-        importCSV();
-        break;
-        
-    case 'export_csv':
-        exportCSV();
-        break;
-        
-    default:
-        errorResponse('Invalid action');
+switch ($_GET['action'] ?? '') {
+    case 'list':       listStudents(); break;
+    case 'get':        getStudent(); break;
+    case 'update':     updateStudent(); break;
+    case 'delete':     deleteStudent(); break;
+    case 'import_csv': importCSV(); break;
+    case 'export_csv': exportCSV(); break;
+    default:           errorResponse('Invalid action');
 }
 
-/**
- * List all students
- */
+function castStudent($s) {
+    foreach (['id', 'user_id', 'class_count'] as $k) if (isset($s[$k])) $s[$k] = (int) $s[$k];
+    return $s;
+}
+
+/** Admins see everyone; teachers see the students enrolled in their classes. */
 function listStudents() {
     $user = requireAuth(['admin', 'teacher']);
-    
-    $db = Database::getInstance()->getConnection();
-    $stmt = $db->query("
-        SELECT s.*, u.email as user_email, u.created_at as registered_at
+    $sql = "
+        SELECT s.id, s.user_id, s.student_id AS student_number, s.name, s.email, s.phone, s.created_at,
+               (SELECT COUNT(*) FROM enrollments e WHERE e.student_id = s.id AND e.status = 'active') AS class_count
         FROM students s
-        JOIN users u ON s.user_id = u.id
-        ORDER BY s.name ASC
-    ");
-    
-    $students = $stmt->fetchAll();
-    successResponse($students);
+    ";
+    $params = [];
+    if ($user['role'] === 'teacher') {
+        $sql .= " WHERE s.id IN (SELECT e.student_id FROM enrollments e JOIN classes c ON c.id = e.class_id
+                                 WHERE c.teacher_id = ? AND e.status = 'active')";
+        $params[] = teacherIdFor($user) ?: 0;
+    }
+    $sql .= ' ORDER BY s.name ASC';
+    $stmt = db()->prepare($sql);
+    $stmt->execute($params);
+    successResponse(array_map('castStudent', $stmt->fetchAll()));
 }
 
-/**
- * Get single student
- */
 function getStudent() {
     $user = requireAuth();
-    $studentId = $_GET['id'] ?? null;
-    
-    if (!$studentId) {
-        errorResponse('Student ID is required');
+    $studentId = intParam($_GET['id'] ?? null);
+    if ($user['role'] === 'student') {
+        $own = (int) studentIdFor($user);
+        if ($studentId && $studentId !== $own) errorResponse('You can only see your own record', 403);
+        $studentId = $own;
     }
-    
-    $db = Database::getInstance()->getConnection();
-    $stmt = $db->prepare("
-        SELECT s.*, u.email as user_email
-        FROM students s
-        JOIN users u ON s.user_id = u.id
-        WHERE s.id = ?
-    ");
+    if (!$studentId) errorResponse('Student ID is required');
+
+    if ($user['role'] === 'teacher') {
+        $stmt = db()->prepare("SELECT 1 FROM enrollments e JOIN classes c ON c.id = e.class_id
+                               WHERE e.student_id = ? AND c.teacher_id = ?");
+        $stmt->execute([$studentId, teacherIdFor($user) ?: 0]);
+        if (!$stmt->fetchColumn()) errorResponse('This student is not in any of your classes', 403);
+    }
+
+    $stmt = db()->prepare('SELECT id, user_id, student_id AS student_number, name, email, phone, created_at FROM students WHERE id = ?');
     $stmt->execute([$studentId]);
     $student = $stmt->fetch();
-    
-    if (!$student) {
-        errorResponse('Student not found', 404);
-    }
-    
-    // Get enrollment info
-    $stmt = $db->prepare("
-        SELECT e.*, c.name as class_name, c.code as class_code
+    if (!$student) errorResponse('Student not found', 404);
+    $student = castStudent($student);
+
+    $stmt = db()->prepare("
+        SELECT e.class_id, e.status AS enrollment_status, e.drop_reason, e.dropped_at,
+               c.name AS class_name, c.code AS class_code, c.schedule, c.absence_limit, t.name AS teacher_name,
+               (SELECT COUNT(DISTINCT a2.date) FROM attendance a2 WHERE a2.class_id = c.id) AS class_sessions,
+               SUM(a.status = 'present') AS present, SUM(a.status = 'absent') AS absent, SUM(a.status = 'excused') AS excused
         FROM enrollments e
-        JOIN classes c ON e.class_id = c.id
-        WHERE e.student_id = ?
+        JOIN classes c ON c.id = e.class_id
+        JOIN teachers t ON t.id = c.teacher_id
+        LEFT JOIN attendance a ON a.class_id = c.id AND a.student_id = e.student_id
+        WHERE e.student_id = ? AND (? = 0 OR c.teacher_id = ?)
+        GROUP BY e.id, c.id, t.id
+        ORDER BY c.name
     ");
-    $stmt->execute([$studentId]);
-    $student['enrollments'] = $stmt->fetchAll();
-    
+    // Teachers only see this student's standing in their own classes
+    $onlyTeacher = $user['role'] === 'teacher' ? (int) teacherIdFor($user) : 0;
+    $stmt->execute([$studentId, $onlyTeacher, $onlyTeacher]);
+    $student['classes'] = array_map(function ($r) {
+        return [
+            'class_id' => (int) $r['class_id'], 'class_name' => $r['class_name'], 'class_code' => $r['class_code'],
+            'schedule' => $r['schedule'], 'teacher_name' => $r['teacher_name'],
+            'enrollment_status' => $r['enrollment_status'], 'drop_reason' => $r['drop_reason'],
+            'standing' => standingFrom((int) $r['present'], (int) $r['absent'], (int) $r['excused'],
+                                       (int) $r['class_sessions'], (int) $r['absence_limit']),
+        ];
+    }, $stmt->fetchAll());
+
     successResponse($student);
 }
 
-/**
- * Create new student
- */
-function createStudent() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
-    $user = requireAuth(['admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    
-    $name = sanitizeInput($input['name'] ?? '');
-    $email = sanitizeInput($input['email'] ?? '');
-    $studentId = sanitizeInput($input['studentId'] ?? '');
-    $phone = sanitizeInput($input['phone'] ?? '');
-    
-    if (empty($name) || empty($email) || empty($studentId)) {
-        errorResponse('Name, email, and student ID are required');
-    }
-    
-    if (!isValidEmail($email)) {
-        errorResponse('Invalid email format');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        $db->beginTransaction();
-        
-        // Check if student ID already exists
-        $stmt = $db->prepare("SELECT id FROM students WHERE student_id = ?");
-        $stmt->execute([$studentId]);
-        if ($stmt->fetch()) {
-            throw new Exception('Student ID already exists');
-        }
-        
-        // Check if email already exists
-        $stmt = $db->prepare("SELECT id FROM users WHERE email = ?");
-        $stmt->execute([$email]);
-        if ($stmt->fetch()) {
-            throw new Exception('Email already exists');
-        }
-        
-        // Create user account
-        $password = password_hash('student123', PASSWORD_DEFAULT);
-        $stmt = $db->prepare("INSERT INTO users (email, password, role, name) VALUES (?, ?, 'student', ?)");
-        $stmt->execute([$email, $password, $name]);
-        $userId = $db->lastInsertId();
-        
-        // Create student record
-        $stmt = $db->prepare("INSERT INTO students (user_id, student_id, name, email, phone) VALUES (?, ?, ?, ?, ?)");
-        $stmt->execute([$userId, $studentId, $name, $email, $phone]);
-        $newStudentId = $db->lastInsertId();
-        
-        $db->commit();
-        
-        successResponse([
-            'id' => $newStudentId,
-            'student_id' => $studentId,
-            'name' => $name,
-            'email' => $email
-        ], 'Student created successfully');
-        
-    } catch (Exception $e) {
-        $db->rollBack();
-        errorResponse($e->getMessage());
-    }
-}
-
-/**
- * Update student
- */
 function updateStudent() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'PUT') {
-        errorResponse('Method not allowed', 405);
-    }
-    
-    $user = requireAuth(['admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    $id = $input['id'] ?? null;
-    
-    if (!$id) {
-        errorResponse('Student ID is required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    $updates = [];
-    $params = [];
-    
+    requireMethod('POST');
+    requireAuth(['admin']);
+    $input = jsonInput();
+    $id = intParam($input['id'] ?? null);
+    if (!$id) errorResponse('Student ID is required');
+
+    $stmt = db()->prepare('SELECT user_id FROM students WHERE id = ?');
+    $stmt->execute([$id]);
+    $userId = $stmt->fetchColumn();
+    if (!$userId) errorResponse('Student not found', 404);
+
+    $fields = [];
     if (isset($input['name'])) {
-        $updates[] = "name = ?";
-        $params[] = sanitizeInput($input['name']);
+        $fields['name'] = cleanText($input['name'], 120);
+        if ($fields['name'] === '') errorResponse('Name cannot be empty');
     }
     if (isset($input['email'])) {
-        $updates[] = "email = ?";
-        $params[] = sanitizeInput($input['email']);
+        $fields['email'] = strtolower(cleanText($input['email']));
+        if (!isValidEmail($fields['email'])) errorResponse('That email address is not valid');
+        $stmt = db()->prepare('SELECT 1 FROM users WHERE email = ? AND id <> ?');
+        $stmt->execute([$fields['email'], $userId]);
+        if ($stmt->fetchColumn()) errorResponse('An account with that email already exists');
     }
-    if (isset($input['phone'])) {
-        $updates[] = "phone = ?";
-        $params[] = sanitizeInput($input['phone']);
+    if (isset($input['phone'])) $fields['phone'] = cleanText($input['phone'], 40);
+    if (!$fields) errorResponse('Nothing to update');
+
+    $db = db();
+    $db->beginTransaction();
+    $set = implode(', ', array_map(function ($k) { return "$k = ?"; }, array_keys($fields)));
+    $db->prepare("UPDATE students SET $set WHERE id = ?")->execute([...array_values($fields), $id]);
+    // Keep the login account in step with the student record
+    $userFields = array_intersect_key($fields, ['name' => 1, 'email' => 1]);
+    if ($userFields) {
+        $set = implode(', ', array_map(function ($k) { return "$k = ?"; }, array_keys($userFields)));
+        $db->prepare("UPDATE users SET $set WHERE id = ?")->execute([...array_values($userFields), $userId]);
     }
-    
-    if (empty($updates)) {
-        errorResponse('No fields to update');
-    }
-    
-    $params[] = $id;
-    $sql = "UPDATE students SET " . implode(', ', $updates) . " WHERE id = ?";
-    
-    try {
-        $stmt = $db->prepare($sql);
-        $stmt->execute($params);
-        successResponse(['id' => $id], 'Student updated successfully');
-    } catch (Exception $e) {
-        errorResponse('Failed to update student: ' . $e->getMessage());
-    }
+    $db->commit();
+    successResponse(['id' => $id], 'Student updated');
 }
 
-/**
- * Delete student
- */
 function deleteStudent() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST' && $_SERVER['REQUEST_METHOD'] !== 'DELETE') {
-        errorResponse('Method not allowed', 405);
-    }
-    
-    $user = requireAuth(['admin']);
-    
-    $input = json_decode(file_get_contents('php://input'), true);
-    $id = $input['id'] ?? $_GET['id'] ?? null;
-    
-    if (!$id) {
-        errorResponse('Student ID is required');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    
-    try {
-        // Get user_id first
-        $stmt = $db->prepare("SELECT user_id FROM students WHERE id = ?");
-        $stmt->execute([$id]);
-        $student = $stmt->fetch();
-        
-        if (!$student) {
-            errorResponse('Student not found', 404);
-        }
-        
-        // Delete user (cascade will delete student record)
-        $stmt = $db->prepare("DELETE FROM users WHERE id = ?");
-        $stmt->execute([$student['user_id']]);
-        
-        successResponse(null, 'Student deleted successfully');
-    } catch (Exception $e) {
-        errorResponse('Failed to delete student: ' . $e->getMessage());
-    }
+    requireMethod('POST');
+    requireAuth(['admin']);
+    $id = intParam(jsonInput()['id'] ?? null);
+    if (!$id) errorResponse('Student ID is required');
+
+    $stmt = db()->prepare('SELECT user_id FROM students WHERE id = ?');
+    $stmt->execute([$id]);
+    $userId = $stmt->fetchColumn();
+    if (!$userId) errorResponse('Student not found', 404);
+
+    // Deleting the user cascades to the student, their enrollments and attendance
+    db()->prepare('DELETE FROM users WHERE id = ?')->execute([$userId]);
+    successResponse(null, 'Student deleted');
 }
 
 /**
- * Register face data for student
- */
-function registerFace() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
-    $user = requireAuth(['admin', 'teacher', 'student']);
-    
-    $studentId = $_POST['student_id'] ?? null;
-    $faceData = $_POST['face_data'] ?? null;
-    
-    if (!$studentId || !$faceData) {
-        errorResponse('Student ID and face data are required');
-    }
-    
-    // If student role, they can only register their own face
-    if ($user['role'] === 'student') {
-        $db = Database::getInstance()->getConnection();
-        $stmt = $db->prepare("SELECT id FROM students WHERE user_id = ? AND id = ?");
-        $stmt->execute([$user['id'], $studentId]);
-        if (!$stmt->fetch()) {
-            errorResponse('Unauthorized', 403);
-        }
-    }
-    
-    try {
-        // Save face data
-        $faceFilename = 'face_' . $studentId . '_' . time() . '.dat';
-        $faceFilePath = FACE_DATA_DIR . $faceFilename;
-        file_put_contents($faceFilePath, base64_decode($faceData));
-        
-        $db = Database::getInstance()->getConnection();
-        $stmt = $db->prepare("UPDATE students SET face_data = ?, face_registered = TRUE WHERE id = ?");
-        $stmt->execute([$faceFilename, $studentId]);
-        
-        successResponse([
-            'face_file' => $faceFilename
-        ], 'Face registered successfully');
-    } catch (Exception $e) {
-        errorResponse('Failed to register face: ' . $e->getMessage());
-    }
-}
-
-/**
- * Import students from CSV
+ * CSV columns: student_number, name, email[, phone]. The first row is a header.
+ * Each new account gets a one-time password; they're returned so the admin can hand them out.
  */
 function importCSV() {
-    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-        errorResponse('Method not allowed', 405);
-    }
-    
-    $user = requireAuth(['admin']);
-    
-    if (!isset($_FILES['csv_file'])) {
-        errorResponse('CSV file is required');
-    }
-    
-    $file = $_FILES['csv_file'];
-    $filePath = $file['tmp_name'];
-    
-    if (!file_exists($filePath)) {
-        errorResponse('File upload failed');
-    }
-    
-    $db = Database::getInstance()->getConnection();
-    $imported = 0;
+    requireMethod('POST');
+    requireAuth(['admin']);
+    $file = $_FILES['csv_file'] ?? null;
+    if (!$file || $file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) errorResponse('Upload a CSV file');
+    if ($file['size'] > 1024 * 1024) errorResponse('The file is too big (1 MB max)');
+
+    $db = db();
+    $created = [];
     $errors = [];
-    
-    if (($handle = fopen($filePath, 'r')) !== FALSE) {
-        $headers = fgetcsv($handle);
-        
-        while (($row = fgetcsv($handle)) !== FALSE) {
-            try {
-                $studentId = sanitizeInput($row[0]);
-                $name = sanitizeInput($row[1]);
-                $email = sanitizeInput($row[2]);
-                $phone = sanitizeInput($row[3] ?? '');
-                
-                if (empty($studentId) || empty($name) || empty($email)) {
-                    throw new Exception("Missing required fields for row: " . implode(',', $row));
-                }
-                
-                $db->beginTransaction();
-                
-                // Check if student already exists
-                $stmt = $db->prepare("SELECT id FROM students WHERE student_id = ?");
-                $stmt->execute([$studentId]);
-                if ($stmt->fetch()) {
-                    throw new Exception("Student ID $studentId already exists");
-                }
-                
-                // Create user
-                $password = password_hash('student123', PASSWORD_DEFAULT);
-                $stmt = $db->prepare("INSERT INTO users (email, password, role, name) VALUES (?, ?, 'student', ?)");
-                $stmt->execute([$email, $password, $name]);
-                $userId = $db->lastInsertId();
-                
-                // Create student
-                $stmt = $db->prepare("INSERT INTO students (user_id, student_id, name, email, phone) VALUES (?, ?, ?, ?, ?)");
-                $stmt->execute([$userId, $studentId, $name, $email, $phone]);
-                
-                $db->commit();
-                $imported++;
-                
-            } catch (Exception $e) {
-                $db->rollBack();
-                $errors[] = $e->getMessage();
-            }
+    $handle = fopen($file['tmp_name'], 'r');
+    fgetcsv($handle);   // header
+    $line = 1;
+    while (($row = fgetcsv($handle)) !== false) {
+        $line++;
+        $number = cleanText($row[0] ?? '', 40);
+        $name = cleanText($row[1] ?? '', 120);
+        $email = strtolower(cleanText($row[2] ?? ''));
+        $phone = cleanText($row[3] ?? '', 40);
+        if ($number === '' && $name === '' && $email === '') continue;
+        if ($number === '' || $name === '' || !isValidEmail($email)) { $errors[] = "Line $line: needs a student number, name and valid email"; continue; }
+
+        $dup = $db->prepare('SELECT (SELECT COUNT(*) FROM students WHERE student_id = ?) + (SELECT COUNT(*) FROM users WHERE email = ?)');
+        $dup->execute([$number, $email]);
+        if ($dup->fetchColumn() > 0) { $errors[] = "Line $line: $number or $email already exists"; continue; }
+
+        $temp = generatePassword();
+        $db->beginTransaction();
+        try {
+            $db->prepare("INSERT INTO users (email, password, role, name, must_change_password) VALUES (?, ?, 'student', ?, TRUE)")
+               ->execute([$email, password_hash($temp, PASSWORD_DEFAULT), $name]);
+            $db->prepare('INSERT INTO students (user_id, student_id, name, email, phone) VALUES (?, ?, ?, ?, ?)')
+               ->execute([$db->lastInsertId(), $number, $name, $email, $phone]);
+            $db->commit();
+            $created[] = ['student_number' => $number, 'name' => $name, 'email' => $email, 'temporary_password' => $temp];
+        } catch (Throwable $e) {
+            $db->rollBack();
+            error_log('[attendly] import line ' . $line . ': ' . $e->getMessage());
+            $errors[] = "Line $line: could not be saved";
         }
-        fclose($handle);
     }
-    
-    successResponse([
-        'imported' => $imported,
-        'errors' => $errors
-    ], "$imported students imported successfully");
+    fclose($handle);
+    successResponse(['created' => $created, 'errors' => $errors], count($created) . ' students imported');
 }
 
-/**
- * Export students to CSV
- */
 function exportCSV() {
-    $user = requireAuth(['admin', 'teacher']);
-    
-    $db = Database::getInstance()->getConnection();
-    $stmt = $db->query("
-        SELECT s.student_id, s.name, s.email, s.phone, s.face_registered, s.created_at
-        FROM students s
-        ORDER BY s.name ASC
-    ");
-    
-    $students = $stmt->fetchAll();
-    
-    header('Content-Type: text/csv');
+    requireAuth(['admin']);
+    $rows = db()->query('SELECT student_id, name, email, phone, created_at FROM students ORDER BY name')->fetchAll();
+    header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="students_' . date('Y-m-d') . '.csv"');
-    
-    $output = fopen('php://output', 'w');
-    fputcsv($output, ['Student ID', 'Name', 'Email', 'Phone', 'Face Registered', 'Created At']);
-    
-    foreach ($students as $student) {
-        fputcsv($output, [
-            $student['student_id'],
-            $student['name'],
-            $student['email'],
-            $student['phone'],
-            $student['face_registered'] ? 'Yes' : 'No',
-            $student['created_at']
-        ]);
-    }
-    
-    fclose($output);
+    $out = fopen('php://output', 'w');
+    fputcsv($out, ['Student number', 'Name', 'Email', 'Phone', 'Created']);
+    foreach ($rows as $r) fputcsv($out, array_map('csvSafe', array_values($r)));
+    fclose($out);
     exit;
 }
-?>
