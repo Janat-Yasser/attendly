@@ -1,0 +1,38 @@
+# Publishes the front-end to GitHub Pages, where it runs in demo mode
+# (sample data in the browser). The PHP backend is not published.
+# One-time setup: Settings -> Pages -> Source: "GitHub Actions".
+name: Live demo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Front-end only
+        run: |
+          mkdir site
+          cp -r index.html css js docs site/
+          touch site/.nojekyll
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4

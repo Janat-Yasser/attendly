@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: mariadb:11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_HOST: 127.0.0.1
+      DB_USER: root
+      DB_PASS: root
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          extensions: pdo_mysql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: PHP syntax
+        run: for f in config.php api/*.php database/*.php; do php -l "$f"; done
+      - name: JavaScript syntax
+        run: for f in js/*.js js/pages/*.js; do node --check "$f"; done
+      - name: Database and first admin
+        run: |
+          mysql -h 127.0.0.1 -uroot -proot < database/schema.sql
+          ADMIN_NAME=CI ADMIN_EMAIL=admin@ci.test ADMIN_PASSWORD=ci-admin-password php database/setup.php
+      - name: API tests
+        run: |
+          php -S 127.0.0.1:8000 > php.log 2>&1 &
+          sleep 1
+          node tests/api.test.mjs http://127.0.0.1:8000 admin@ci.test ci-admin-password
+      - if: failure()
+        run: cat php.log
