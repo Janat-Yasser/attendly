@@ -4,6 +4,7 @@
 
 Admins set up teachers, students and classes. Teachers take attendance for a class in a few taps. Students see their own record and how close they are to each class's absence limit. Students who are getting close are flagged early, and nobody is dropped automatically.
 
+[![CI](https://github.com/Janat-Yasser/attendly/actions/workflows/ci.yml/badge.svg)](https://github.com/Janat-Yasser/attendly/actions/workflows/ci.yml)
 ![HTML](https://img.shields.io/badge/HTML-CSS-E34F26?logo=html5&logoColor=white)
 ![JS](https://img.shields.io/badge/vanilla-JavaScript-F7DF1E?logo=javascript&logoColor=black)
 ![PHP](https://img.shields.io/badge/API-PHP%208%20%2B%20MySQL-777BB4?logo=php&logoColor=white)
@@ -12,7 +13,7 @@ Admins set up teachers, students and classes. Teachers take attendance for a cla
 
 ## Try it
 
-Open `index.html` through any static server, for example `npx serve .`, and pick a role on the sign-in screen. Without PHP, the app runs in **demo mode**: the same pages and rules on sample data that stays in your browser. **Reset demo** at the top puts the sample data back.
+**[Open the live demo](https://janat-yasser.github.io/attendly/)** and pick a role on the sign-in screen. Or open `index.html` through any static server, for example `npx serve .`. Without PHP, the app runs in **demo mode**: the same pages and rules on sample data that stays in your browser. **Reset demo** at the top puts the sample data back.
 
 To run it for real with PHP and MySQL, see [Run with the PHP backend](#run-with-the-php-backend).
 
