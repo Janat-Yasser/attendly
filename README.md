@@ -1,44 +1,59 @@
-# Attendly
+<p align="center">
+  <a href="https://janat-yasser.github.io/attendly/">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/pictures/hero-phone.svg">
+    <img src="docs/pictures/hero.svg" width="880" alt="Attendly. Everyone here? A row of raised hands in colourful sleeves, each with a name on it: Farah, Laila, Mariam, Omar, Youssef, Ziad. Between them is one hand that is only a dashed outline. It belongs to Karim, who is missing. Attendance for a whole class in a few taps.">
+  </picture>
+  </a>
+</p>
 
-**Class attendance for schools, with separate views for admins, teachers and students.**
+<p align="center">
+  <a href="https://github.com/Janat-Yasser/attendly/actions/workflows/ci.yml"><img src="https://github.com/Janat-Yasser/attendly/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
+</p>
 
-Admins set up teachers, students and classes. Teachers take attendance for a class in a few taps. Students see their own record and how close they are to each class's absence limit. Students who are getting close are flagged early, and nobody is dropped automatically.
+<p align="center">
+  <a href="https://janat-yasser.github.io/attendly/"><b>Try the demo</b></a> &nbsp;&nbsp;
+  <a href="#three-ways-in">Three ways in</a> &nbsp;&nbsp;
+  <a href="#a-line-not-a-trapdoor">The limit</a> &nbsp;&nbsp;
+  <a href="#privacy-and-safety">Privacy</a> &nbsp;&nbsp;
+  <a href="#run-it-for-a-real-school">Run it</a>
+</p>
 
-[![CI](https://github.com/Janat-Yasser/attendly/actions/workflows/ci.yml/badge.svg)](https://github.com/Janat-Yasser/attendly/actions/workflows/ci.yml)
-![HTML](https://img.shields.io/badge/HTML-CSS-E34F26?logo=html5&logoColor=white)
-![JS](https://img.shields.io/badge/vanilla-JavaScript-F7DF1E?logo=javascript&logoColor=black)
-![PHP](https://img.shields.io/badge/API-PHP%208%20%2B%20MySQL-777BB4?logo=php&logoColor=white)
+Attendly keeps attendance for a school. Teachers take the register, students see where they stand, and the office sees who needs a call before it's too late.
 
-![Admin dashboard](docs/admin-dashboard.png)
+Open the [demo](https://janat-yasser.github.io/attendly/), pick a role on the sign-in screen, and look around. It has a small made-up school in it, and nothing you do leaves your browser. **Reset demo** at the top puts everything back.
 
-## Try it
+## Three ways in
 
-**[Open the live demo](https://janat-yasser.github.io/attendly/)** and pick a role on the sign-in screen. Or open `index.html` through any static server, for example `npx serve .`. Without PHP, the app runs in **demo mode**: the same pages and rules on sample data that stays in your browser. **Reset demo** at the top puts the sample data back.
+**The teacher** opens a class, marks who's missing, and taps *Mark the rest present*. Past days can still be changed, a sick note turns an absence into an excused one, and a cancelled lecture counts for nobody. Every month can be downloaded as a CSV.
 
-To run it for real with PHP and MySQL, see [Run with the PHP backend](#run-with-the-php-backend).
+![Taking attendance: one row per student, with buttons for present, absent and excused](docs/take-attendance.png)
 
-## What each role can do
+**The student** sees their own classes and nobody else's: how much they missed, and how many more absences they can afford.
 
-| Role | Can do |
-|---|---|
-| **Admin** | School dashboard with the 30-day attendance rate and every student at risk or over a limit. Add teachers and students (single or CSV import), reset passwords, create classes, enrol and remove students, export CSVs. |
-| **Teacher** | Their own classes only. Take or edit attendance for any past date, see each student's absence rate against the limit, excuse absences, mark a lecture as cancelled, and download a monthly CSV report. |
-| **Student** | Their own classes: present/absent/excused counts, absence rate, and a warning when they're close to the limit. Their full attendance history. |
+![A student's page: three classes, one of them marked at risk, with a note that one more absence would go over the limit](docs/student-view.png)
 
-| Take attendance | Student view |
-|---|---|
-| ![Take attendance](docs/take-attendance.png) | ![Student view](docs/student-view.png) |
+**The office** sees the whole school, starting with the students who need attention. This is also where classes are set up and accounts are made, one at a time or from a CSV.
 
-## How the absence rules work
+![The admin's dashboard: students, teachers, classes, the attendance of the last 30 days, and the students over or close to a limit](docs/admin-dashboard.png)
 
-- **Absence rate** = absent ÷ (present + absent). Excused sessions don't count either way.
-- **At risk** means the rate has reached 80% of the class limit, for example 20% when the limit is 25%.
-- **Over the limit** applies only once the class has met at least 4 times. Missing the very first lecture doesn't read as "100% absent".
-- Nobody is removed automatically. Teachers and admins see the flag and decide.
+## A line, not a trapdoor
 
-The same rules run in `config.php` (`standingFrom`) and in the demo backend, and the API tests check them.
+<p align="center">
+  <picture>
+    <source media="(max-width: 640px)" srcset="docs/pictures/limit-phone.svg">
+    <img src="docs/pictures/limit.svg" width="880" alt="A line, not a trapdoor. Attendly warns early. A teacher decides. Nobody is dropped automatically. Four students stand on a coloured floor, and a white line marks the absence limit of 20 percent. Hana missed 0 of 12 lectures and Adam 1 of 12: fine. Mariam missed 2 of 12: close, one more is too many. Ziad missed 4 of 12: over, time to talk.">
+  </picture>
+</p>
 
-## Accounts and security
+Every class has its own limit. The rules around it are meant to be fair:
+
+- **Excused days don't count,** neither for a student nor against them. The rate is absent ÷ (present + absent).
+- **The warning comes early,** at 80% of the limit. With a limit of 25%, that's at 20%.
+- **Nobody is over the limit in the first weeks.** The class has to meet at least four times first. Otherwise missing the very first lecture would read as "100% absent".
+- **The app only raises a flag.** What happens next is up to a person.
+
+## Privacy and safety
 
 - No self sign-up. Admins create accounts, and each new account gets a generated one-time password that is shown once. The user must choose their own password, at least 10 characters, the first time they sign in.
 - Passwords are hashed with `password_hash` on the server and PBKDF2 in demo mode. They are never stored as plain text.
@@ -46,28 +61,36 @@ The same rules run in `config.php` (`standingFrom`) and in the demo backend, and
 - Sessions use an HttpOnly, SameSite cookie and expire after an hour of inactivity. CORS is closed unless you set `ALLOWED_ORIGIN`.
 - Database errors are logged rather than shown to users. Everything the app displays is inserted as text, never as HTML. CSV exports neutralise spreadsheet formulas.
 
-## Run with the PHP backend
+## Run it for a real school
 
 You need PHP 8.1+ with `pdo_mysql`, and MySQL 8 or MariaDB 10.5+. XAMPP works.
 
 ```bash
 mysql -u root -p < database/schema.sql      # creates the "attendly" database
-cp .env.example .env                        # then set DB_USER / DB_PASS
-php database/setup.php                      # creates the first admin account
+cp .env.example .env                        # then set DB_USER and DB_PASS
+php database/setup.php                      # creates the first admin
 php -S localhost:8000                       # or put the folder in XAMPP's htdocs
 ```
 
-Open http://localhost:8000 and sign in as the admin. The app notices the PHP API and switches to server mode by itself. To force a mode, set `MODE` in `js/config.js`.
+Open http://localhost:8000 and sign in. The app notices the PHP side by itself. Without it (on any static server, or on GitHub Pages) it runs the demo: the same pages and the same rules, on sample data. You can force one or the other with `MODE` in `js/config.js`.
 
-### Tests
+<details>
+<summary><b>Tests</b></summary>
 
-`tests/api.test.mjs` runs end-to-end against a running server with a fresh database. It covers permissions between teachers, students and admins, the absence rules, one-time passwords, excusing absences, cancelling lectures and deleting accounts.
+<br>
+
+`tests/api.test.mjs` runs against a real server with a fresh database. It checks who may see and change what, the absence rules, one-time passwords, excused absences, cancelled lectures and deleted accounts. CI runs it on every pull request with PHP 8.3 and MariaDB 11.
 
 ```bash
 node tests/api.test.mjs http://localhost:8000 <admin email> <admin password>
 ```
 
-## Project layout
+</details>
+
+<details>
+<summary><b>Project layout</b></summary>
+
+<br>
 
 ```
 index.html              app shell
@@ -86,13 +109,15 @@ database/setup.php      creates the first admin
 tests/api.test.mjs      API tests (Node 18+)
 ```
 
-## Roadmap
+The pages are plain HTML, CSS and JavaScript, without a framework or a build step. The absence rules are written twice, in `config.php` and in `js/demo-backend.js`, under the same name: `standingFrom`. The pictures on this page are drawn by `docs/draw/draw.mjs`.
 
-- [ ] Face check-in in the browser: students opt in and register a face descriptor (not a photo); the teacher's camera marks recognised students present. It will include an evaluation of false accept/reject rates on a consented test set.
-- [ ] Rotating QR code check-in as a fallback
-- [ ] Students upload a note to request an excused absence
-- [ ] Teacher analytics: per-class heatmap and weekly trend
+</details>
 
-## License
+## What's next
+
+- **Checking in with your face,** for students who choose to. The app would store a description of the face, not a photo, and publish how often it's wrong.
+- **A QR code that keeps changing,** for everyone else.
+- **Sick notes** that students upload themselves.
+- **A heatmap for teachers,** with the trend of every class.
 
 © 2026 Janat Yasser. All rights reserved. See [LICENSE](LICENSE).
